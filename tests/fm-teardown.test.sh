@@ -4233,6 +4233,83 @@ land_shippable_commit() {
   git -C "$case_dir/project" fetch -q origin
 }
 
+# Install teardown hooks into the case's config: 10-record logs its environment
+# and the task branch it still sees, 20-fail exits 3, 30-after proves later
+# hooks still run, and 40-disabled is not executable.
+install_teardown_hooks() {
+  local case_dir=$1 hooks=$1/config/teardown-hooks.d
+  mkdir -p "$hooks"
+  cat > "$hooks/10-record" <<'SH'
+#!/usr/bin/env bash
+{
+  printf 'hook=10-record\n'
+  for v in FM_HOME FM_TEARDOWN_TASK_ID FM_TEARDOWN_KIND FM_TEARDOWN_OUTCOME \
+      FM_TEARDOWN_MODE FM_TEARDOWN_PROJECT FM_TEARDOWN_WORKTREE FM_TEARDOWN_DATA_DIR; do
+    printf '%s=%s\n' "$v" "${!v-}"
+  done
+  printf 'branch=%s\n' "$(git -C "$FM_TEARDOWN_WORKTREE" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+  printf 'record_%s\n' "$(grep '^spawn_gen=' "$FM_TEARDOWN_RECORD")"
+} >> "$FM_TEARDOWN_HOOK_TEST_LOG"
+SH
+  printf '#!/bin/sh\necho failing on purpose\nexit 3\n' > "$hooks/20-fail"
+  # shellcheck disable=SC2016 # the hook expands its own variable
+  printf '#!/bin/sh\necho hook=30-after >> "$FM_TEARDOWN_HOOK_TEST_LOG"\n' > "$hooks/30-after"
+  # shellcheck disable=SC2016 # the hook expands its own variable
+  printf '#!/bin/sh\necho hook=40-disabled >> "$FM_TEARDOWN_HOOK_TEST_LOG"\n' > "$hooks/40-disabled"
+  chmod +x "$hooks/10-record" "$hooks/20-fail" "$hooks/30-after"
+}
+
+# Teardown hooks run in order on a landed cleanup while the task branch and copy
+# still exist, see the documented environment, and a failing hook only warns.
+test_teardown_hooks_run_before_return_and_never_block() {
+  local case_dir rc=0 log
+  case_dir=$(make_case teardown-hooks)
+  write_meta "$case_dir" no-mistakes ship
+  land_shippable_commit "$case_dir"
+  install_teardown_hooks "$case_dir"
+  log=$case_dir/hook.log
+  FM_TEARDOWN_HOOK_TEST_LOG=$log run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+
+  expect_code 0 "$rc" "teardown-hooks: a failing hook must not block cleanup"
+  assert_grep "teardown task-x1 complete" "$case_dir/stdout" "teardown-hooks: cleanup did not complete"
+  assert_equals "hook=10-record|hook=30-after" "$(grep '^hook=' "$log" | paste -sd'|' -)" \
+    "teardown-hooks: hooks did not run in lexical order, skipping the non-executable one"
+  assert_grep "FM_TEARDOWN_TASK_ID=task-x1" "$log" "teardown-hooks: task id missing"
+  assert_grep "FM_TEARDOWN_KIND=ship" "$log" "teardown-hooks: kind missing"
+  assert_grep "FM_TEARDOWN_OUTCOME=landed" "$log" "teardown-hooks: outcome missing"
+  assert_grep "FM_TEARDOWN_MODE=no-mistakes" "$log" "teardown-hooks: mode missing"
+  assert_grep "FM_TEARDOWN_PROJECT=$case_dir/project" "$log" "teardown-hooks: project missing"
+  assert_grep "FM_TEARDOWN_WORKTREE=$case_dir/wt" "$log" "teardown-hooks: worktree missing"
+  assert_grep "FM_TEARDOWN_DATA_DIR=$case_dir/data/task-x1" "$log" "teardown-hooks: data dir missing"
+  assert_grep "record_spawn_gen=teardown-test-task-x1" "$log" "teardown-hooks: task record not readable"
+  assert_grep "branch=fm/task-x1" "$log" "teardown-hooks: hook ran after the task branch was dropped"
+  assert_grep "teardown hook 20-fail for task-x1 exited 3; cleanup continues" "$case_dir/stderr" \
+    "teardown-hooks: the failing hook was not reported"
+  assert_grep "failing on purpose" "$case_dir/data/task-x1/teardown-hooks.log" \
+    "teardown-hooks: hook output was not kept in the task data dir"
+  assert_absent "$case_dir/state/task-x1.meta" "teardown-hooks: task record survived cleanup"
+  pass "teardown hooks run in order before the return, see their environment, and never block cleanup"
+}
+
+# A refused cleanup runs no hook, and a forced one reports a discarded outcome.
+test_teardown_hooks_skip_refusals_and_mark_forced_discards() {
+  local case_dir rc=0 log
+  case_dir=$(make_case teardown-hooks-refused)
+  write_meta "$case_dir" no-mistakes ship
+  wt_commit_file "$case_dir" feature.txt hello "unpushed work"
+  install_teardown_hooks "$case_dir"
+  log=$case_dir/hook.log
+  FM_TEARDOWN_HOOK_TEST_LOG=$log run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "teardown-hooks-refused: unlanded work must still refuse"
+  assert_absent "$log" "teardown-hooks-refused: a hook ran on a refused cleanup"
+
+  rc=0
+  FM_TEARDOWN_HOOK_TEST_LOG=$log run_teardown "$case_dir" --force > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "teardown-hooks-refused: forced cleanup should succeed"
+  assert_grep "FM_TEARDOWN_OUTCOME=discarded" "$log" "teardown-hooks-refused: forced cleanup not reported as discarded"
+  pass "a refused cleanup runs no teardown hook and a forced one reports a discarded outcome"
+}
+
 # Cleanup keeps the task's no-mistakes pipeline spend in this home's records
 # (bin/fm-pipeline-spend.sh) while the task branch that attributes its runs and
 # the task record still exist, then removes both as before.
@@ -6214,6 +6291,8 @@ test_transient_index_lock_clears_after_first_attempt_and_retry_succeeds
 test_persistent_index_lock_exhausts_retries_and_refuses_loudly
 test_empty_retry_wait_uses_default_without_aborting
 test_fractional_legacy_retry_wait_refuses_without_arithmetic_error
+test_teardown_hooks_run_before_return_and_never_block
+test_teardown_hooks_skip_refusals_and_mark_forced_discards
 test_teardown_records_the_task_pipeline_spend
 test_teardown_skips_pipeline_spend_when_disabled
 test_teardown_records_unavailable_spend_for_a_gone_worktree

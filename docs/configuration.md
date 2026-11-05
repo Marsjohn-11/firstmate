@@ -10,7 +10,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
-| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), and [startup memory budget](#startup-memory-budget-configstartup-memory-budget) |
+| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [teardown hooks](#teardown-hooks-configteardown-hooksd), and [startup memory budget](#startup-memory-budget-configstartup-memory-budget) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
@@ -945,6 +945,19 @@ Briefs and handled inbox messages carry captain text, and every exported record 
 Keep the export root private and never serve it directly.
 The schema is versioned for compatible readers, but it is not a Firstmate command API and no Firstmate reader consumes it.
 [`architecture.md`](architecture.md#read-only-record-exports) describes the mechanism boundary; [`bin/fm-record-export.sh`](../bin/fm-record-export.sh) owns the exact allowlist, schema, path checks, publication, and retention mechanics.
+
+## Teardown hooks (config/teardown-hooks.d)
+
+The optional local, gitignored `config/teardown-hooks.d/` directory holds this home's own cleanup steps, so a local policy such as freeing disk needs no change to Firstmate.
+Teardown runs each executable file in it in lexical order after every landed-work check has passed and task processes have stopped, while the task branch and local copy still exist.
+A refused cleanup runs no hook.
+A hook that fails or hits its time bound (`FM_TEARDOWN_HOOK_TIMEOUT_SECS`, default 120 seconds) prints one warning and never blocks or reverses cleanup.
+Hook output is kept in `data/<task-id>/teardown-hooks.log`.
+Hooks receive the task id, kind, outcome (`landed`, `reported`, `discarded`, or `retired`), delivery mode, recorded PR, project, local copy, task data directory, and read-only task record as `FM_TEARDOWN_*` variables.
+A retried teardown runs hooks again, so a hook must be safe to repeat.
+Teardown holds the task's locks while hooks run, so keep each hook short.
+The directory is off when absent and is not inherited by secondmate homes; a remote secondmate retirement runs no hooks on this machine.
+See [`docs/examples/teardown-hooks.d/10-disk-cleanup`](examples/teardown-hooks.d/10-disk-cleanup) for a disk-cleanup hook to copy and edit; [`bin/fm-teardown-hooks.sh`](../bin/fm-teardown-hooks.sh) owns the exact environment and run rules.
 
 ## Turn-end pane-churn absorb (config/turnend-churn-absorb)
 

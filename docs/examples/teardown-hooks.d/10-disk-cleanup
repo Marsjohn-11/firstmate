@@ -1,0 +1,286 @@
+#!/usr/bin/env bash
+# 10-disk-cleanup - example teardown hook that frees disk a finished task left
+# behind. Copy it into a local config/teardown-hooks.d/, make it executable,
+# and edit the lists below to taste. bin/fm-teardown-hooks.sh owns how hooks
+# run and the FM_TEARDOWN_* environment they receive.
+#
+# It cleans two roots: the task data dir (FM_TEARDOWN_DATA_DIR) and, when
+# teardown owns it, the task's copy (FM_TEARDOWN_WORKTREE). A retired
+# secondmate's home is removed by teardown itself, so only its data dir is
+# cleaned.
+#
+# 1. Nested clones. A git clone below a root (its .git is a directory) is
+#    deleted only when all of these hold:
+#    - no modified, staged, or untracked files, and no stash;
+#    - no linked worktrees of its own;
+#    - every ignored entry is regenerable build output (the lists below);
+#    - every local branch and HEAD is landed in the clone's default branch:
+#      the commits are in that branch, or `git cherry` matches each one by
+#      patch id, or the branch's combined diff matches one upstream commit's
+#      patch id (a squash), or DISK_CLEANUP_REVIEW_MERGED_CMD reports the
+#      review named by a commit's `cr:` trailer as merged.
+#    A linked worktree (its .git is a file) is never deleted. A Brazil
+#    workspace copy (a directory holding packageInfo) is deleted whole only
+#    when every clone inside it qualifies and none is kept.
+# 2. Build output. Ignored build directories and app build artifacts are
+#    deleted where git reports them ignored (a path outside any repository
+#    counts as ignored) and git tracks nothing inside them. Nothing that holds
+#    a kept clone is deleted.
+#
+# Reports, briefs, logs, screenshots, and Retrace captures are never touched:
+# directories whose names match PROTECTED_DIR_GLOBS are skipped whole, and a
+# build directory holding a screenshot or Retrace capture is kept.
+#
+# Settings (environment):
+#   DISK_CLEANUP_DRY_RUN=1            print what would go, delete nothing
+#   DISK_CLEANUP_FETCH=0              skip `git fetch` before the landed check
+#   DISK_CLEANUP_REVIEW_MERGED_CMD    command run as `<cmd> <review-url>`;
+#                                     exit 0 means the review merged
+set -u
+
+DRY_RUN=${DISK_CLEANUP_DRY_RUN:-0}
+FETCH=${DISK_CLEANUP_FETCH:-1}
+REVIEW_MERGED_CMD=${DISK_CLEANUP_REVIEW_MERGED_CMD:-}
+export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}"
+
+BUILD_DIR_NAMES='build .build DerivedData .gradle node_modules __pycache__'
+BUILD_DIR_GLOBS='bazel-* *-dd'
+APP_ARTIFACT_GLOBS='*.app *.ipa *.apk *.aab *.xcarchive'
+JUNK_NAMES='.DS_Store'
+PROTECTED_DIR_GLOBS='*screenshot* *retrace* *capture* logs'
+
+say() { printf 'disk-cleanup: %s\n' "$*"; }
+
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# 0 when <name> matches a word of the <list> (globs allowed), case-insensitive.
+name_in_list() {  # <name> <list>
+  local name pattern
+  name=$(lower "$1")
+  for pattern in $2; do
+    # shellcheck disable=SC2254
+    case "$name" in $(lower "$pattern")) return 0 ;; esac
+  done
+  return 1
+}
+
+is_build_output_name() {
+  name_in_list "$1" "$BUILD_DIR_NAMES $BUILD_DIR_GLOBS $APP_ARTIFACT_GLOBS $JUNK_NAMES"
+}
+
+# find(1) arguments that prune protected directories and git metadata.
+PRUNE_ARGS=( '(' -name .git )
+for glob in $PROTECTED_DIR_GLOBS; do
+  PRUNE_ARGS+=( -o -iname "$glob" )
+done
+PRUNE_ARGS+=( ')' -prune )
+
+KEPT_CLONES=()
+
+holds_kept_clone() {  # <path>
+  local kept
+  for kept in ${KEPT_CLONES[@]+"${KEPT_CLONES[@]}"}; do
+    case "$kept/" in "$1"/*) return 0 ;; esac
+  done
+  return 1
+}
+
+inside_kept_clone() {  # <path>
+  local kept
+  for kept in ${KEPT_CLONES[@]+"${KEPT_CLONES[@]}"}; do
+    case "$1/" in "$kept"/*) return 0 ;; esac
+  done
+  return 1
+}
+
+holds_protected_capture() {  # <dir>
+  [ -n "$(find "$1" \( -iname '*screenshot*' -o -iname '*retrace*' \) -print 2>/dev/null | head -1)" ]
+}
+
+remove_path() {  # <path> <why>
+  if [ "$DRY_RUN" = 1 ]; then
+    say "would remove $1 ($2)"
+    return 0
+  fi
+  if [ -L "$1" ] || [ ! -d "$1" ]; then
+    rm -f -- "$1"
+  else
+    rm -rf -- "$1" 2>/dev/null || { chmod -R u+w -- "$1" 2>/dev/null; rm -rf -- "$1"; }
+  fi
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    say "could not fully remove $1"
+  else
+    say "removed $1 ($2)"
+  fi
+}
+
+default_ref() {  # <repo>
+  local ref
+  ref=$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) && {
+    printf '%s\n' "$ref"
+    return 0
+  }
+  for ref in origin/main origin/mainline origin/master; do
+    if git -C "$1" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1; then
+      printf '%s\n' "$ref"
+      return 0
+    fi
+  done
+  return 1
+}
+
+review_merged() {  # <repo> <commit>
+  local url
+  [ -n "$REVIEW_MERGED_CMD" ] || return 1
+  url=$(git -C "$1" log -1 --format=%B "$2" | sed -n 's/^[Cc][Rr]: *\(https:[^ ]*\).*/\1/p' | tail -1)
+  [ -n "$url" ] || return 1
+  # shellcheck disable=SC2086 # the setting may carry its own arguments
+  $REVIEW_MERGED_CMD "$url" >/dev/null 2>&1
+}
+
+# 0 when every commit of <tip> missing from <def> has landed there by content.
+tip_landed() {  # <repo> <def> <tip>
+  local repo=$1 def=$2 tip=$3 unique sha base whole
+  unique=$(git -C "$repo" rev-list --no-merges "$tip" --not "$def" 2>/dev/null) || return 1
+  [ -n "$unique" ] || return 0
+  if ! git -C "$repo" cherry "$def" "$tip" 2>/dev/null | grep -q '^+'; then
+    return 0
+  fi
+  base=$(git -C "$repo" merge-base "$def" "$tip" 2>/dev/null) || return 1
+  whole=$(git -C "$repo" diff "$base" "$tip" | git -C "$repo" patch-id --stable | cut -d' ' -f1)
+  if [ -n "$whole" ] && git -C "$repo" log --no-merges -p --max-count=5000 "$base..$def" 2>/dev/null \
+      | git -C "$repo" patch-id --stable | cut -d' ' -f1 | grep -qxF "$whole"; then
+    return 0
+  fi
+  for sha in $unique; do
+    review_merged "$repo" "$sha" || return 1
+  done
+  return 0
+}
+
+# Prints why <repo> must stay, or nothing when it may be deleted.
+clone_keep_reason() {  # <repo>
+  local repo=$1 def tip entry component
+  [ -d "$repo/.git" ] || { echo "linked worktree"; return; }
+  git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || { echo "unreadable repository"; return; }
+  if [ -n "$(git -C "$repo" status --porcelain --untracked-files=all 2>&1)" ]; then
+    echo "uncommitted or untracked changes"; return
+  fi
+  if [ -n "$(git -C "$repo" stash list 2>&1)" ]; then
+    echo "has a stash"; return
+  fi
+  if [ "$(git -C "$repo" worktree list --porcelain 2>/dev/null | grep -c '^worktree ')" != 1 ]; then
+    echo "has linked worktrees"; return
+  fi
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    entry=${entry%/}
+    local ok=0 rest=$entry
+    while [ -n "$rest" ]; do
+      component=${rest%%/*}
+      if is_build_output_name "$component"; then ok=1; break; fi
+      [ "$rest" = "$component" ] && break
+      rest=${rest#*/}
+    done
+    [ "$ok" = 1 ] || { echo "ignored file $entry is not build output"; return; }
+  done < <(git -C "$repo" ls-files --others --ignored --exclude-standard --directory 2>/dev/null)
+  if [ "$FETCH" = 1 ] && git -C "$repo" remote get-url origin >/dev/null 2>&1; then
+    git -C "$repo" fetch -q --no-tags origin >/dev/null 2>&1 || true
+  fi
+  def=$(default_ref "$repo") || { echo "no default branch to prove landing against"; return; }
+  while IFS= read -r tip; do
+    [ -n "$tip" ] || continue
+    tip_landed "$repo" "$def" "$tip" || { echo "${tip#refs/heads/} has commits not landed in $def"; return; }
+  done < <(git -C "$repo" for-each-ref --format='%(refname)' refs/heads; git -C "$repo" rev-parse -q --verify HEAD)
+}
+
+clean_clones() {  # <root>
+  local root=$1 git_path repo reason candidates=() deletable=() ws
+  while IFS= read -r git_path; do
+    [ -n "$git_path" ] || continue
+    case "$git_path" in */.git) ;; *) continue ;; esac
+    repo=${git_path%/.git}
+    [ "$repo" != "$root" ] && candidates+=("$repo")
+  done < <(
+    find "$root" -mindepth 1 \( -name node_modules -o -name .gradle \) -prune -o \
+      \( -name .git -print -prune \) -o "${PRUNE_ARGS[@]}" 2>/dev/null \
+      | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-
+  )
+  for repo in ${candidates[@]+"${candidates[@]}"}; do
+    reason=$(clone_keep_reason "$repo")
+    if [ -n "$reason" ]; then
+      KEPT_CLONES+=("$repo")
+      say "keeping clone $repo: $reason"
+    else
+      deletable+=("$repo")
+    fi
+  done
+  while IFS= read -r ws; do
+    [ -n "$ws" ] || continue
+    ws=${ws%/packageInfo}
+    [ "$ws" != "$root" ] || continue
+    [ -d "$ws" ] || continue
+    if holds_kept_clone "$ws" || inside_kept_clone "$ws"; then
+      say "keeping workspace $ws: it holds or sits inside a kept clone"
+    elif holds_protected_capture "$ws"; then
+      say "keeping workspace $ws: it holds a screenshot or Retrace capture"
+    else
+      remove_path "$ws" "landed workspace copy"
+    fi
+  done < <(find "$root" -mindepth 2 \( -name node_modules -o -name .gradle \) -prune -o \
+    "${PRUNE_ARGS[@]}" -o -type f -name packageInfo -print 2>/dev/null)
+  for repo in ${deletable[@]+"${deletable[@]}"}; do
+    [ -d "$repo" ] || continue
+    holds_kept_clone "$repo" && continue
+    remove_path "$repo" "landed clone"
+  done
+}
+
+is_ignored_or_unversioned() {  # <path>
+  local parent top
+  parent=$(dirname "$1")
+  top=$(git -C "$parent" rev-parse --show-toplevel 2>/dev/null) || return 0
+  [ -n "$top" ] || return 0
+  [ -z "$(git -C "$parent" ls-files -- "$1" 2>/dev/null | head -1)" ] || return 1
+  git -C "$parent" check-ignore -q -- "$1" 2>/dev/null
+}
+
+clean_build_output() {  # <root>
+  local root=$1 path name match_args=() pattern
+  match_args=( '(' -false )
+  for pattern in $BUILD_DIR_NAMES $BUILD_DIR_GLOBS $APP_ARTIFACT_GLOBS; do
+    match_args+=( -o -name "$pattern" )
+  done
+  match_args+=( ')' )
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    { [ -e "$path" ] || [ -L "$path" ]; } || continue
+    name=${path##*/}
+    holds_kept_clone "$path" && { say "keeping $path: it holds a kept clone"; continue; }
+    is_ignored_or_unversioned "$path" || continue
+    case "$name" in
+      node_modules|.gradle|bazel-*) ;;
+      *)
+        if [ -d "$path" ] && [ ! -L "$path" ] && holds_protected_capture "$path"; then
+          say "keeping $path: it holds a screenshot or Retrace capture"
+          continue
+        fi
+        ;;
+    esac
+    remove_path "$path" "build output"
+  done < <(find "$root" -mindepth 1 "${PRUNE_ARGS[@]}" -o "${match_args[@]}" -print -prune 2>/dev/null)
+}
+
+roots=()
+[ -n "${FM_TEARDOWN_DATA_DIR:-}" ] && [ -d "$FM_TEARDOWN_DATA_DIR" ] && roots+=("$FM_TEARDOWN_DATA_DIR")
+if [ "${FM_TEARDOWN_KIND:-}" != secondmate ] && [ -n "${FM_TEARDOWN_WORKTREE:-}" ] \
+   && [ -d "$FM_TEARDOWN_WORKTREE" ]; then
+  roots+=("$FM_TEARDOWN_WORKTREE")
+fi
+
+for root in ${roots[@]+"${roots[@]}"}; do
+  root=$(cd "$root" && pwd -P) || continue
+  clean_clones "$root"
+  clean_build_output "$root"
+done
+exit 0

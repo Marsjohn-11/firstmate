@@ -331,6 +331,10 @@
 # ledger. It runs before the task branch it attributes runs by is deleted and
 # before state/<id>.meta is removed, and is best effort: a failure warns and
 # never blocks cleanup.
+# Next, opt-in config/teardown-hooks.d runs this home's own cleanup hooks
+# through bin/fm-teardown-hooks.sh, which owns their contract. They run on every
+# local path that reaches this point, never on a refusal, and a hook failure
+# warns without blocking cleanup.
 # Opt-in config/status-archive preserves retired status logs in
 # data/<id>/status.log, then status.<N>.log for reused IDs. The presentation
 # lock covers archive publication, cursor retirement, then the existing live
@@ -3964,6 +3968,34 @@ if [ "$KIND" = ship ] && teardown_owns_worktree && [ -e "$CONFIG/pipeline-spend"
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
     "$SCRIPT_DIR/fm-pipeline-spend.sh" record "$ID" >/dev/null \
     || echo "warning: could not record $ID's no-mistakes pipeline spend; cleanup continues" >&2
+fi
+
+# Opt-in config/teardown-hooks.d (bin/fm-teardown-hooks.sh owns the contract).
+# Every landed-work proof has passed and task processes are reaped; the branch
+# and the copy are still in place. A hook failure never blocks cleanup.
+if [ -d "$CONFIG/teardown-hooks.d" ]; then
+  if [ "$KIND" = secondmate ]; then
+    TEARDOWN_HOOK_OUTCOME=retired
+    TEARDOWN_HOOK_WORKTREE=${HOME_PATH:-$WT}
+  else
+    if [ "$FORCE" = "--force" ]; then
+      TEARDOWN_HOOK_OUTCOME=discarded
+    elif [ "$KIND" = scout ]; then
+      TEARDOWN_HOOK_OUTCOME=reported
+    else
+      TEARDOWN_HOOK_OUTCOME=landed
+    fi
+    TEARDOWN_HOOK_WORKTREE=
+    if teardown_owns_worktree && [ -d "$WT" ]; then
+      TEARDOWN_HOOK_WORKTREE=$WT
+    fi
+  fi
+  FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" \
+    FM_TEARDOWN_KIND="$KIND" FM_TEARDOWN_OUTCOME="$TEARDOWN_HOOK_OUTCOME" \
+    FM_TEARDOWN_MODE="$MODE" FM_TEARDOWN_PR="$PR_URL" FM_TEARDOWN_PROJECT="$PROJ" \
+    FM_TEARDOWN_WORKTREE="$TEARDOWN_HOOK_WORKTREE" FM_TEARDOWN_DATA_DIR="$DATA/$ID" \
+    FM_TEARDOWN_RECORD="$META" \
+    "$SCRIPT_DIR/fm-teardown-hooks.sh" run "$ID" || true
 fi
 
 # Fix 3 (see script header): sweep remote job workers abandoned by an already

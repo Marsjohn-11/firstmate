@@ -390,6 +390,10 @@
       "audience": "operator-example"
     },
     {
+      "path": "docs/examples/teardown-hooks.d/10-disk-cleanup",
+      "audience": "operator-example"
+    },
+    {
       "path": "docs/examples/usage-warner",
       "audience": "operator-example"
     },
