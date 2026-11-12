@@ -220,7 +220,9 @@
 #      classified by step 4. Backends with no classifier keep reading a failed
 #      capture as gone. The fallback's own comment owns the per-verdict rules.
 #
-# Read-only and side-effect free. Always exits 0 on a successful read regardless
+# Read-only and side-effect free, except that an inherited
+# FM_OPEN_DECISIONS_MEMO_DIR lets its status fold refresh that memo
+# (bin/fm-classify-lib.sh). Always exits 0 on a successful read regardless
 # of state; exit 2 only on a usage error (no id).
 set -u
 

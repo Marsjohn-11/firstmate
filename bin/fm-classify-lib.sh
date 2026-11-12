@@ -903,20 +903,193 @@ _fm_decision_fold_line() {  # <open-set> <status-line> <resolve-verb> <held-verb
 # before any read - a cheap builtin, unlike fm_wake_latest_event's O_NOFOLLOW
 # subprocess read, which exists for that function's much narrower payload-driven
 # path resolution rather than this directory-local glob.
+# With FM_OPEN_DECISIONS_MEMO_DIR set, a large log reuses its folded prefix
+# from the memo described below; the printed set is unchanged.
 status_open_decisions() {  # <status-file> [<kind>]
-  local f=$1 kind=${2:-} line resolve held open='' verb
+  local f=$1 kind=${2:-} resolve held open=''
   [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
   kind=$(_fm_status_kind "$f" "$kind")
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
-  while IFS= read -r line || [ -n "$line" ]; do
-    status_line_verb "$line" verb
-    case "$verb" in
-      needs-decision|blocked|done|failed|"$resolve"|"$held")
-        open=$(_fm_decision_fold_line "$open" "$line" "$resolve" "$held" "$kind")
-        ;;
+  if [ -n "${FM_OPEN_DECISIONS_MEMO_DIR:-}" ] \
+    && _fm_open_decisions_memo_fold "$f" "$kind" "$resolve" "$held"; then
+    return 0
+  fi
+  _fm_open_decisions_fold_lines "$f" "$kind" "$resolve" "$held" '' open
+  printf '%s' "$open"
+}
+
+# Fold every line of <file> into <open-in> and assign the result to <out-var>.
+# A done or failed line moves the set only for a ship or scout, so other kinds
+# skip it before paying the fold's command substitution. The resolve and held
+# arms come first, so an override that names done or failed still folds.
+_fm_open_decisions_fold_lines() {  # <file> <kind> <resolve> <held> <open-in> <out-var> [timed]
+  local __fm_fold_open=$5 __fm_fold_line __fm_fold_verb __fm_fold_timed=${7:-}
+  while IFS= read -r __fm_fold_line || [ -n "$__fm_fold_line" ]; do
+    status_line_verb "$__fm_fold_line" __fm_fold_verb
+    case "$__fm_fold_verb" in
+      needs-decision|blocked|"$3"|"$4") ;;
+      done|failed) case "$2" in ship|scout) ;; *) continue ;; esac ;;
+      *) continue ;;
     esac
-  done < "$f"
+    __fm_fold_open=$(_fm_decision_fold_line "$__fm_fold_open" "$__fm_fold_line" "$3" "$4" "$2" "$__fm_fold_timed")
+  done < "$1"
+  printf -v "$6" '%s' "$__fm_fold_open"
+}
+
+# --- memoized whole-file fold -------------------------------------------------
+#
+# A status log is append-only, so the fold of its first N bytes never changes.
+# When FM_OPEN_DECISIONS_MEMO_DIR names an absolute directory, status_open_decisions
+# stores that fold for any log of at least FM_OPEN_DECISIONS_MEMO_MIN_BYTES
+# (default 32768) and later folds only the bytes after it.
+# A memo is keyed by a SHA-256 of the log's first 4096 bytes, so a copy of the
+# log anywhere, such as the fleet snapshot's captured observation, finds it.
+# A memo is trusted only when its parameters match and a SHA-256 of the log's
+# first <offset> bytes equals the one it recorded; any other memo is ignored
+# and the log folds from byte 0. The parameters are the fold version, the task
+# kind, the resolve and held verbs, and the reserved key prefixes.
+# The memo covers whole lines only, and a trailing line without its newline is
+# folded for the answer but never stored, so a later append that completes it
+# folds exactly as a whole-file read would.
+# A long fold checkpoints the memo every FM_OPEN_DECISIONS_MEMO_PIECE_LINES
+# lines (default 256), so a run killed by its deadline still leaves progress.
+# Writes are temp file plus rename, and every memo is verified on read, so
+# concurrent folders can only redo work. Any memo failure falls back to the
+# plain fold. Memos untouched for 30 days and scratch older than a day are
+# pruned whenever a new memo is created.
+_fm_open_decisions_memo_plan() {  # <status-file> <memo-dir> <params> <min-bytes> <piece-lines>
+  perl -MFcntl=:DEFAULT -MDigest::SHA -e '
+    use strict;
+    my ($path, $dir, $params, $min, $piece_lines) = @ARGV;
+    sysopen(my $fh, $path, O_RDONLY | O_NOFOLLOW) or exit 1;
+    binmode $fh;
+    my $content = do { local $/; <$fh> };
+    close $fh;
+    $content = "" unless defined $content;
+    if (length($content) < $min) { print "skip\n"; exit 0; }
+    my $memo = "$dir/" . Digest::SHA::sha256_hex(substr($content, 0, 4096)) . ".memo";
+    my $complete = rindex($content, "\n") + 1;
+    my $sha = Digest::SHA->new(256);
+    my ($start, $open_file) = (0, "");
+    if (open(my $m, "<", $memo)) {
+      binmode $m;
+      my $data = do { local $/; <$m> };
+      close $m;
+      if (defined $data
+          && $data =~ /\Aparams=([^\n]*)\noffset=([0-9]+)\nsha=([0-9a-f]{64})\n(.*)\z/s
+          && $1 eq $params && $2 <= $complete) {
+        my ($offset, $want, $open) = ($2, $3, $4);
+        my $probe = Digest::SHA->new(256);
+        $probe->add(substr($content, 0, $offset));
+        if ($probe->clone->hexdigest eq $want) {
+          ($start, $sha) = ($offset, $probe);
+          $open_file = "$dir/.open.$$";
+          open(my $o, ">", $open_file) or exit 1;
+          binmode $o;
+          print {$o} $open or exit 1;
+          close $o or exit 1;
+        }
+      }
+    } else {
+      my $now = time;
+      if (opendir(my $d, $dir)) {
+        for my $name (readdir $d) {
+          my $age = $now - ((lstat("$dir/$name"))[9] // $now);
+          if ($name =~ /\.memo\z/) { unlink "$dir/$name" if $age > 30 * 86400; }
+          elsif ($name =~ /\A\.(?:open|piece|tail)\.|\.memo\.tmp\./) { unlink "$dir/$name" if $age > 86400; }
+        }
+        closedir $d;
+      }
+    }
+    print "memo\t$memo\n";
+    print "open\t$open_file\n";
+    print "span\t$start\t" . length($content) . "\n";
+    my ($at, $n) = ($start, 0);
+    while ($at < $complete) {
+      my $end = $at;
+      for (1 .. $piece_lines) {
+        my $nl = index($content, "\n", $end);
+        last if $nl < 0 || $nl >= $complete;
+        $end = $nl + 1;
+      }
+      my $piece = "$dir/.piece.$$." . $n++;
+      open(my $p, ">", $piece) or exit 1;
+      binmode $p;
+      print {$p} substr($content, $at, $end - $at) or exit 1;
+      close $p or exit 1;
+      $sha->add(substr($content, $at, $end - $at));
+      print "piece\t$end\t" . $sha->clone->hexdigest . "\t$piece\n";
+      $at = $end;
+    }
+    if ($complete < length($content)) {
+      my $tail = "$dir/.tail.$$";
+      open(my $t, ">", $tail) or exit 1;
+      binmode $t;
+      print {$t} substr($content, $complete) or exit 1;
+      close $t or exit 1;
+      print "tail\t$tail\n";
+    }
+  ' "$@"
+}
+
+# Print the fold of <status-file> through its memo; 1 without printing when the
+# memo path does not apply, so the caller runs the plain fold.
+_fm_open_decisions_memo_fold() {  # <status-file> <kind> <resolve> <held>
+  local f=$1 kind=$2 resolve=$3 held=$4 dir=${FM_OPEN_DECISIONS_MEMO_DIR:-}
+  local min=${FM_OPEN_DECISIONS_MEMO_MIN_BYTES:-32768} piece_lines=${FM_OPEN_DECISIONS_MEMO_PIECE_LINES:-256}
+  local params plan rec a b c memo='' open='' tail='' scratch='' ok=1
+  case "$dir" in /*) ;; *) return 1 ;; esac
+  case "$dir" in *$'\t'*|*$'\n'*) return 1 ;; esac
+  case "$min" in ''|*[!0-9]*) min=32768 ;; esac
+  case "$piece_lines" in ''|*[!0-9]*|0) piece_lines=256 ;; esac
+  params="fold=$FM_OPEN_DECISIONS_FOLD_VERSION kind=$kind resolve=$resolve held=$held"
+  params="$params reserved=${FM_CLASSIFY_RESERVED_KEY_PREFIXES:-$FM_CLASSIFY_RESERVED_KEY_PREFIXES_DEFAULT}"
+  case "$params" in *$'\n'*) return 1 ;; esac
+  mkdir -p "$dir" 2>/dev/null || return 1
+  plan=$(_fm_open_decisions_memo_plan "$f" "$dir" "$params" "$min" "$piece_lines" 2>/dev/null) || ok=0
+  while IFS=$'\t' read -r rec a b c; do
+    case "$rec" in
+      open|tail) [ -z "$a" ] || scratch="$scratch$a"$'\n' ;;
+      piece) scratch="$scratch$c"$'\n' ;;
+    esac
+  done <<EOF
+$plan
+EOF
+  [ "$ok" -eq 1 ] && [ -n "$plan" ] && [ "$plan" != skip ] || ok=0
+  if [ "$ok" -eq 1 ]; then
+    while IFS=$'\t' read -r rec a b c; do
+      case "$rec" in
+        memo) memo=$a ;;
+        open) [ -z "$a" ] || open=$(<"$a") || { ok=0; break; } ;;
+        span)
+          # Test-only observability seam, off by default: the bytes this call
+          # folds, so a test can prove a warm memo reads only new appends.
+          [ -z "${FM_OPEN_DECISIONS_MEMO_PROBE:-}" ] \
+            || printf '%s\t%s\n' "$f" "$((b - a))" >> "$FM_OPEN_DECISIONS_MEMO_PROBE"
+          ;;
+        piece)
+          [ -n "$memo" ] || { ok=0; break; }
+          _fm_open_decisions_fold_lines "$c" "$kind" "$resolve" "$held" "$open" open
+          if ! { printf 'params=%s\noffset=%s\nsha=%s\n' "$params" "$a" "$b" && printf '%s' "$open"; } \
+            > "$memo.tmp.$$" 2>/dev/null || ! mv -f "$memo.tmp.$$" "$memo" 2>/dev/null; then
+            rm -f "$memo.tmp.$$" 2>/dev/null
+          fi
+          ;;
+        tail) tail=$a ;;
+        *) ok=0; break ;;
+      esac
+    done <<EOF
+$plan
+EOF
+  fi
+  [ "$ok" -eq 1 ] && [ -n "$tail" ] && _fm_open_decisions_fold_lines "$tail" "$kind" "$resolve" "$held" "$open" open
+  while IFS= read -r a; do
+    [ -z "$a" ] || rm -f "$a" 2>/dev/null
+  done <<EOF
+$scratch
+EOF
+  [ "$ok" -eq 1 ] || return 1
   printf '%s' "$open"
 }
 
@@ -1427,9 +1600,7 @@ status_open_decisions_incremental() {  # <status-file> [<captured-end-offset>] [
       && printf '%s\t%s\n' "$f" "$chunk_size" >> "$FM_OPEN_DECISIONS_READ_PROBE"
     resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
     held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
-    while IFS= read -r line || [ -n "$line" ]; do
-      open=$(_fm_decision_fold_line "$open" "$line" "$resolve" "$held" "$kind" "$timed")
-    done < "$chunk_file"
+    _fm_open_decisions_fold_lines "$chunk_file" "$kind" "$resolve" "$held" "$open" open "$timed"
     rm -f "$chunk_file"
     offset=$size
     cursor_dirty=1
