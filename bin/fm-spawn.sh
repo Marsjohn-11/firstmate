@@ -24,7 +24,10 @@
 #   review tool adapter and an unusable personal backup remote, installs the
 #   per-task pre-push guard (bin/fm-git-push-guard.sh) even when the home keeps
 #   AI trailers, and records forge=external, backup_remote=, and backup_prefix=
-#   in the task metadata for bin/fm-dod-lib.sh's ready-report gate. A
+#   in the task metadata for bin/fm-dod-lib.sh's ready-report gate. A ship whose
+#   origin is an Amazon gitfarm package, or whose brief records the crux-cr
+#   delivery target, gets the same guard and backup validation, because `cr`
+#   uploads its own snapshot and nothing is ever pushed to that origin. A
 #   registry entry the parser refuses stops the spawn rather than launching on a
 #   guessed posture. A
 #   ship or scout spawn also refuses leftover `{TASK}` / `{FIRSTMATE_SPEC}`
@@ -911,10 +914,12 @@ fi
 if ! KEEP_AI_TRAILERS=$(fm_config_source_present "$CONFIG/keep-ai-trailers"); then
   exit 1
 fi
-# Set by the forge agreement below for a forge=external ship.
+# Set by the forge agreement below: EXTERNAL_REVIEW for a forge=external ship,
+# PUSH_GUARD for every ship whose pushes the per-task push guard checks.
 EXTERNAL_REVIEW=0
-EXTERNAL_BACKUP_REMOTE=
-EXTERNAL_BACKUP_PREFIX=
+PUSH_GUARD=0
+PUSH_GUARD_BACKUP_REMOTE=
+PUSH_GUARD_BACKUP_PREFIX=
 SUB_HOME_MARKER=".fm-secondmate-home"
 if [ -e "$STATE" ] || [ -L "$STATE" ]; then
   fm_backlog_directory_present "$STATE" "state directory" || {
@@ -958,6 +963,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-role-lib.sh"
 # shellcheck source=bin/fm-trace-context-lib.sh
 . "$SCRIPT_DIR/fm-trace-context-lib.sh"
+# shellcheck source=bin/fm-delivery-target-lib.sh
+. "$SCRIPT_DIR/fm-delivery-target-lib.sh"
 # shellcheck source=bin/fm-remote-readiness-lib.sh
 . "$SCRIPT_DIR/fm-remote-readiness-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
@@ -4448,20 +4455,31 @@ if [ "$KIND" = ship ]; then
       exit 1
     fi
     fm_external_review_adapter_body "$CONFIG" >/dev/null || exit 1
-    fm_external_review_backup "$CONFIG" || exit 1
     EXTERNAL_REVIEW=1
-    EXTERNAL_BACKUP_REMOTE=$FM_REVIEW_BACKUP_REMOTE
-    EXTERNAL_BACKUP_PREFIX=$FM_REVIEW_BACKUP_PREFIX
-    if [ -n "$EXTERNAL_BACKUP_REMOTE" ]; then
-      fm_external_review_prefix_disjoint "$EXTERNAL_BACKUP_PREFIX" "$(fm_ship_branch_prefix "$BRANCH" "$ID")" || exit 1
-      backup_urls=$(fm_external_review_remote_urls "$PROJ_ABS" "$EXTERNAL_BACKUP_REMOTE")
+    PUSH_GUARD=1
+  fi
+  # A gitfarm package ships through `cr`, which uploads its own snapshot, so
+  # its tasks never push a branch to the shared origin either. The origin host
+  # or the brief's crux-cr delivery target selects it
+  # (bin/fm-delivery-target-lib.sh), whatever forge the registry records.
+  if [ "$(fm_delivery_target_of_dir "$PROJ_ABS")" = crux-cr ] ||
+    grep -qx 'Delivery target: crux-cr' "$BRIEF"; then
+    PUSH_GUARD=1
+  fi
+  if [ "$PUSH_GUARD" = 1 ]; then
+    fm_external_review_backup "$CONFIG" || exit 1
+    PUSH_GUARD_BACKUP_REMOTE=$FM_REVIEW_BACKUP_REMOTE
+    PUSH_GUARD_BACKUP_PREFIX=$FM_REVIEW_BACKUP_PREFIX
+    if [ -n "$PUSH_GUARD_BACKUP_REMOTE" ]; then
+      fm_external_review_prefix_disjoint "$PUSH_GUARD_BACKUP_PREFIX" "$(fm_ship_branch_prefix "$BRANCH" "$ID")" || exit 1
+      backup_urls=$(fm_external_review_remote_urls "$PROJ_ABS" "$PUSH_GUARD_BACKUP_REMOTE")
       if [ -z "$backup_urls" ]; then
-        echo "error: $ID cannot launch: config/external-review-backup names the remote $EXTERNAL_BACKUP_REMOTE, which $PROJ_ABS does not have; add it with git remote add, or remove the file to ship without a backup" >&2
+        echo "error: $ID cannot launch: config/external-review-backup names the remote $PUSH_GUARD_BACKUP_REMOTE, which $PROJ_ABS does not have; add it with git remote add, or remove the file to ship without a backup" >&2
         exit 1
       fi
       shared_urls=$(fm_external_review_remote_urls "$PROJ_ABS" origin)
       if [ -n "$shared_urls" ] && printf '%s\n' "$backup_urls" | grep -Fqx -f <(printf '%s\n' "$shared_urls"); then
-        echo "error: $ID cannot launch: the backup remote $EXTERNAL_BACKUP_REMOTE points at the project's shared origin; a durable copy must go to storage only the captain controls" >&2
+        echo "error: $ID cannot launch: the backup remote $PUSH_GUARD_BACKUP_REMOTE points at the project's shared origin; a durable copy must go to storage only the captain controls" >&2
         exit 1
       fi
     fi
@@ -7166,21 +7184,21 @@ EOF
 # chains the previous hooks so they still run. Real secondmate
 # homes are firstmate clones; a launch whose worktree is not git fails closed
 # rather than shipping a runtime that cannot strip.
-# A forge=external ship always gets this directory, because its pre-push
-# wrapper carries the guard that keeps task branches off the shared origin; a
-# home that keeps trailers gets a commit-msg wrapper that only chains.
+# A forge=external or gitfarm ship always gets this directory, because its
+# pre-push wrapper carries the guard that keeps branches off the shared origin;
+# a home that keeps trailers gets a commit-msg wrapper that only chains.
 GIT_HOOKS_DIR="$STATE_REAL/$ID.git-hooks"
 GIT_HOOKS_INSTALLED=0
-if [ "$EXTERNAL_REVIEW" = 1 ]; then
+if [ "$PUSH_GUARD" = 1 ]; then
   PUSH_GUARD_FILE="$STATE_REAL/$ID.push-guard"
   guard_args=("$PUSH_GUARD_FILE" "$WT" "$BRANCH" "$(fm_ship_branch_prefix "$BRANCH" "$ID")")
-  [ -z "$EXTERNAL_BACKUP_REMOTE" ] || guard_args+=("$EXTERNAL_BACKUP_REMOTE" "$EXTERNAL_BACKUP_PREFIX")
+  [ -z "$PUSH_GUARD_BACKUP_REMOTE" ] || guard_args+=("$PUSH_GUARD_BACKUP_REMOTE" "$PUSH_GUARD_BACKUP_PREFIX")
   strip_args=()
   [ "$KEEP_AI_TRAILERS" = 0 ] || strip_args=(--no-strip)
   { "$FM_ROOT/bin/fm-git-push-guard.sh" write "${guard_args[@]}" \
     && "$FM_ROOT/bin/fm-git-strip-ai-trailers.sh" install "${strip_args[@]+"${strip_args[@]}"}" \
       --push-guard "$PUSH_GUARD_FILE" "$GIT_HOOKS_DIR" "$WT"; } || {
-    echo "error: could not install the external-review push guard hooks for $ID" >&2
+    echo "error: could not install the push guard hooks for $ID" >&2
     exit 1
   }
   GIT_HOOKS_INSTALLED=1
@@ -7294,8 +7312,8 @@ preserve_relaunch_meta() {
   [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"
   # Read by bin/fm-dod-lib.sh's ready-report gate; absent on every other forge.
   [ "$EXTERNAL_REVIEW" = 0 ] || echo "forge=external"
-  [ -z "$EXTERNAL_BACKUP_REMOTE" ] || echo "backup_remote=$EXTERNAL_BACKUP_REMOTE"
-  [ -z "$EXTERNAL_BACKUP_REMOTE" ] || echo "backup_prefix=$EXTERNAL_BACKUP_PREFIX"
+  [ "$EXTERNAL_REVIEW" = 0 ] || [ -z "$PUSH_GUARD_BACKUP_REMOTE" ] || echo "backup_remote=$PUSH_GUARD_BACKUP_REMOTE"
+  [ "$EXTERNAL_REVIEW" = 0 ] || [ -z "$PUSH_GUARD_BACKUP_REMOTE" ] || echo "backup_prefix=$PUSH_GUARD_BACKUP_PREFIX"
   echo "model=${MODEL:-default}"
   echo "effort=${EFFORT:-default}"
   # The detected OpenCode major, recorded so fm-control sends the exit key this

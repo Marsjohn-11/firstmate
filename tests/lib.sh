@@ -863,6 +863,28 @@ fm_git_worktree() {
   git -C "$repo" worktree add --quiet -b "$branch" "$worktree"
 }
 
+# fm_test_fake_gitfarm_ssh <fakebin> <root>: write <fakebin>/ssh, which serves
+# any ssh git URL from a local bare repository under <root> named by the URL
+# path with each / turned into _, so ssh://git.amazon.com:2222/pkg/Pkg is
+# <root>/_pkg_Pkg. Put <fakebin> first on PATH and unset GIT_SSH and
+# GIT_SSH_COMMAND so git reaches it.
+fm_test_fake_gitfarm_ssh() {
+  local fakebin=$1 root=$2
+  mkdir -p "$fakebin" "$root"
+  {
+    printf '#!/usr/bin/env bash\nset -eu\nroot=%q\n' "$root"
+    cat <<'SH'
+cmd=${!#}
+prog=${cmd%% *}
+path=${cmd#* }
+path=${path#\'}
+path=${path%\'}
+exec git "${prog#git-}" "$root/$(printf '%s' "$path" | tr / _)"
+SH
+  } >"$fakebin/ssh"
+  chmod +x "$fakebin/ssh"
+}
+
 # --- state/<id>.meta writers ------------------------------------------------
 
 # fm_write_meta <file> <key=val> ...: write the given key=val lines to a meta

@@ -828,7 +828,7 @@ DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CO
 # instead of opening a PR. The CR rail overrides the forge Rule 1 and setup step
 # so the worker never pushes a PR and sets the CR destination upstream.
 if [ "$TARGET" = crux-cr ]; then
-  RULE1='1. Never publish or merge the code review. Publishing a CR is human-only; firstmate escalates the ready review to the captain. Push only your `'"$BRANCH"'` branch.'
+  RULE1="1. Never publish or merge the code review. Publishing a CR is human-only; firstmate escalates the ready review to the captain. \`cr\` uploads its own snapshot, so never push any branch to the gitfarm origin; the task's push guard refuses that push."
   SETUP2="
 2. Set your branch's upstream to the package's destination branch so CRUX can derive the CR destination: \`git branch -u origin/mainline $BRANCH\` (confirm the package's real default branch first; without an upstream the dry-run build faults with no log)."
   IFS= read -r -d '' DOD <<EOF || true

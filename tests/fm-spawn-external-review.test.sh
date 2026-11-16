@@ -4,8 +4,11 @@
 # These drive the real spawn path with a fake terminal: every configured
 # protection is validated before any endpoint exists, the per-task push guard
 # is installed even when the home keeps AI trailers, and the task record carries
-# what bin/fm-dod-lib.sh's ready-report gate reads.
+# what bin/fm-dod-lib.sh's ready-report gate reads. A ship on an Amazon gitfarm
+# package, or on the crux-cr delivery target, gets the same guard whatever its
+# registered forge, because `cr` uploads its own snapshot too.
 set -u
+unset GIT_SSH GIT_SSH_COMMAND
 
 # shellcheck source=tests/fixtures.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
@@ -133,7 +136,92 @@ test_spawn_installs_the_guard_and_records_the_task() {
   pass "forge=external spawn: installs the push guard even under keep-ai-trailers and records forge and backup in the task record"
 }
 
+# make_gitfarm_case <name> <id> <origin-url> [delivery-target]: a home whose
+# registry binds the project plain direct-PR, a project whose origin is
+# <origin-url> served by a fake gitfarm ssh, a pooled worktree, and a direct-PR
+# brief with an optional "Delivery target:" line. Sets the make_case globals
+# plus FARM_DIR.
+make_gitfarm_case() {
+  local name=$1 id=$2 url=$3 target=${4:-}
+  make_case "$name" "$id" direct-PR
+  rm -f "$HOME_DIR/config/external-review.md"
+  FARM_DIR="$CASE_DIR/farm"
+  fm_test_fake_gitfarm_ssh "$FAKEBIN_DIR" "$FARM_DIR"
+  case "$url" in
+    ssh://*)
+      mv "$ORIGIN_DIR" "$FARM_DIR/_pkg_Fixture"
+      ORIGIN_DIR="$FARM_DIR/_pkg_Fixture"
+      ;;
+  esac
+  git -C "$PROJECT_DIR" remote set-url origin "$url"
+  {
+    printf '# Task\n## Captain'"'"'s intent\nShip a change through a code review.\n\n'
+    printf '## Firstmate spec\nExercise the gitfarm push guard.\n\n'
+    [ -z "$target" ] || printf 'Delivery target: %s\n\n' "$target"
+    printf '# Definition of done\nDelivery contract: mode=direct-PR\nShip branch: fm/%s\n' "$id"
+  } > "$HOME_DIR/data/$id/brief.md"
+}
+
+guarded_push() {  # <hooks-dir> <git push args...>
+  local hooks=$1
+  shift
+  PATH="$FAKEBIN_DIR:$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$hooks \
+    git -C "$POOL_DIR" push "$@" 2>&1
+}
+
+test_gitfarm_spawn_installs_the_guard() {
+  local id out status meta hooks
+  id=gf-launch-r1
+  make_gitfarm_case gitfarm "$id" ssh://git.amazon.com:2222/pkg/Fixture
+  printf 'backup\nprefix=backup/alias/\n' > "$HOME_DIR/config/external-review-backup"
+  git init --quiet --bare "$FARM_DIR/_pkg_Fixture_backup_alias"
+  git -C "$PROJECT_DIR" remote add backup ssh://git.amazon.com:2222/pkg/Fixture/backup/alias
+  out=$(run_spawn "$id" --mode direct-PR --yolo off); status=$?
+  expect_code 0 "$status" "a direct-PR spawn on a gitfarm package should launch"$'\n'"$out"
+  meta="$HOME_DIR/state/$id.meta"
+  assert_no_grep 'forge=external' "$meta" "a gitfarm spawn recorded forge=external"
+  assert_no_grep 'backup_remote=' "$meta" "a gitfarm spawn armed the external review ready gate"
+  hooks=$(cd "$HOME_DIR/state" && pwd -P)/$id.git-hooks
+  [ -x "$hooks/pre-push" ] || fail "a gitfarm spawn installed no pre-push guard"
+  out=$(guarded_push "$hooks" origin "HEAD:refs/heads/fm/$id") && fail "the guard let the task branch reach the gitfarm origin"
+  assert_contains "$out" "fm-git-push-guard: refused:" "the gitfarm origin push was not refused by the guard"
+  git -C "$ORIGIN_DIR" rev-parse --verify --quiet "refs/heads/fm/$id" >/dev/null \
+    && fail "the task branch reached the gitfarm origin"
+  out=$(guarded_push "$hooks" backup "HEAD:refs/heads/backup/alias/$id") \
+    || fail "the guard refused the backup/alias/ copy: $out"
+  git -C "$FARM_DIR/_pkg_Fixture_backup_alias" rev-parse --verify --quiet "refs/heads/backup/alias/$id" >/dev/null \
+    || fail "the backup/alias/ copy did not land on the personal fork"
+  pass "gitfarm spawn: installs the push guard, refuses origin, and allows the backup/alias/ copy"
+}
+
+test_crux_cr_target_spawn_installs_the_guard() {
+  local id out status hooks
+  id=gf-crux-r1
+  make_gitfarm_case crux "$id" "file://$TMP_ROOT/crux/origin.git" crux-cr
+  out=$(run_spawn "$id" --mode direct-PR --yolo off); status=$?
+  expect_code 0 "$status" "a crux-cr spawn should launch"$'\n'"$out"
+  hooks=$(cd "$HOME_DIR/state" && pwd -P)/$id.git-hooks
+  [ -e "$HOME_DIR/state/$id.push-guard" ] || fail "a crux-cr spawn wrote no push guard record"
+  out=$(guarded_push "$hooks" origin "HEAD:refs/heads/fm/$id") && fail "the guard let a crux-cr task branch reach origin"
+  assert_contains "$out" "fm-git-push-guard: refused:" "the crux-cr origin push was not refused by the guard"
+  pass "crux-cr spawn: the brief's delivery target installs the push guard"
+}
+
+test_forge_spawn_keeps_no_guard() {
+  local id out status
+  id=gf-forge-r1
+  make_gitfarm_case forge "$id" "file://$TMP_ROOT/forge/origin.git"
+  out=$(run_spawn "$id" --mode direct-PR --yolo off); status=$?
+  expect_code 0 "$status" "a plain forge spawn should launch"$'\n'"$out"
+  [ ! -e "$HOME_DIR/state/$id.push-guard" ] || fail "a forge project outside gitfarm got a push guard"
+  pass "forge spawn: a project outside gitfarm and crux-cr gets no push guard"
+}
+
 test_spawn_refusals_before_launch
 test_spawn_installs_the_guard_and_records_the_task
+test_gitfarm_spawn_installs_the_guard
+test_crux_cr_target_spawn_installs_the_guard
+test_forge_spawn_keeps_no_guard
 
 echo "# all fm-spawn-external-review tests passed"

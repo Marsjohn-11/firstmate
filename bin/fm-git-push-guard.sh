@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Per-task pre-push guard for a forge=external project, whose review tool
-# uploads its own snapshot so a worker never needs to push a branch
-# (docs/external-review-forge.md owns the design).
+# Per-task pre-push guard for a forge=external project or an Amazon gitfarm
+# package, whose review tool (`cr` on gitfarm) uploads its own snapshot so a
+# worker never needs to push a branch (docs/external-review-forge.md owns the
+# design; bin/fm-spawn.sh's header owns which ships get it).
 #
 # Usage:
 #   fm-git-push-guard.sh <guard-file> <remote-name> <remote-url>

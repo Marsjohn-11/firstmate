@@ -140,6 +140,49 @@ EOF
   pass "push guard: the repository's own pre-push hook runs after the guard passes and still blocks"
 }
 
+# A gitfarm package's origin, its personal backup fork, and the snapshot
+# repository `cr` uploads to share one URL prefix. The guard must refuse origin
+# while the backup copy and a hook-running `cr` snapshot push still pass.
+test_gitfarm_origin_backup_and_cr_snapshot() {
+  local dir root fakebin pkg url guard
+  dir="$TMP_ROOT/gitfarm"
+  root="$dir/farm"
+  fakebin="$dir/bin"
+  pkg=ssh://git.amazon.com:2222/pkg/Fixture
+  fm_test_fake_gitfarm_ssh "$fakebin" "$root"
+  local -x PATH="$fakebin:$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  unset GIT_SSH GIT_SSH_COMMAND
+  FX_BRANCH=fm/t1
+  fm_git_init_commit "$dir/repo"
+  git clone -q --bare "$dir/repo" "$root/_pkg_Fixture"
+  git init -q --bare "$root/_pkg_Fixture_backup_alias"
+  git init -q --bare "$root/_pkg_Fixture_snapshot_alias_1"
+  git -C "$dir/repo" remote add origin "$pkg"
+  git -C "$dir/repo" remote add backup "$pkg/backup/alias"
+  git -C "$dir/repo" worktree add -q -b "$FX_BRANCH" "$dir/wt"
+  FX_WT="$dir/wt"
+  git -C "$FX_WT" commit -q --allow-empty -m 'the task change'
+  guard="$dir/guard"
+  "$GUARD" write "$guard" "$FX_WT" "$FX_BRANCH" fm/ backup backup/alias/ || fail "guard write failed"
+  FX_HOOKS="$dir/hooks"
+  "$STRIP" install --push-guard "$guard" "$FX_HOOKS" "$FX_WT" || fail "install --push-guard failed"
+
+  push origin "HEAD:refs/heads/$FX_BRANCH"
+  refused "the task branch pushed to the gitfarm origin" "nothing is ever pushed to origin" "$root/_pkg_Fixture" "refs/heads/$FX_BRANCH"
+  push origin HEAD:refs/heads/crew/bot/work
+  refused "a crew/ branch pushed to the gitfarm origin" "nothing is ever pushed to origin" "$root/_pkg_Fixture" refs/heads/crew/bot/work
+  push "$pkg" HEAD:refs/heads/by-url
+  refused "a push to the gitfarm origin's URL" "shared origin" "$root/_pkg_Fixture" refs/heads/by-url
+  push backup HEAD:refs/heads/backup/alias/t1
+  [ "$PUSH_RC" -eq 0 ] || fail "the backup/alias/ copy to the personal fork was refused: $PUSH_OUT"
+  assert_equals "$(git -C "$FX_WT" rev-parse HEAD)" "$(git -C "$root/_pkg_Fixture_backup_alias" rev-parse refs/heads/backup/alias/t1)" \
+    "the durable copy did not land on the personal fork"
+  url="$pkg/snapshot/alias/1"
+  push "$url" HEAD:refs/heads/head
+  [ "$PUSH_RC" -eq 0 ] || fail "a cr-style snapshot push was refused: $PUSH_OUT"
+  pass "push guard: a gitfarm origin is refused while the backup fork and cr's snapshot push still pass"
+}
+
 test_unreadable_guard_refuses_everything() {
   local out rc
   out=$(printf 'refs/heads/a 1 refs/heads/a 0\n' | "$GUARD" "$TMP_ROOT/no-such-guard" other https://example.test/x 2>&1)
@@ -153,6 +196,7 @@ test_origin_pushes_are_refused
 test_backup_namespace_rules
 test_empty_prefix_still_refuses_the_task_branch
 test_repository_pre_push_still_chains
+test_gitfarm_origin_backup_and_cr_snapshot
 test_unreadable_guard_refuses_everything
 
 echo "# all fm-git-push-guard tests passed"

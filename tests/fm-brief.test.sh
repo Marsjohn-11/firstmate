@@ -354,6 +354,25 @@ ROWS
   pass "fm-brief.sh: --forge external renders the no-push rule, the review contract, and the adapter, and refuses every impossible shape"
 }
 
+# --target crux-cr tells the worker that `cr` uploads its own snapshot and that
+# any branch push to the gitfarm origin is refused, never that a branch push is
+# part of the review flow.
+test_crux_cr_target_forbids_origin_pushes() {
+  local home brief
+  home="$TMP_ROOT/crux-cr-home"
+  mkdir -p "$home/data" "$home/config"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-crux some-pkg --mode direct-PR --target crux-cr >/dev/null 2>&1 \
+    || fail "--target crux-cr should scaffold a direct-PR ship brief"
+  brief="$home/data/brief-crux/brief.md"
+  grep -qx "Delivery target: crux-cr" "$brief" || fail "--target crux-cr must record its delivery target"
+  # shellcheck disable=SC2016 # Backticks are literal generated brief text.
+  assert_grep '`cr` uploads its own snapshot, so never push any branch to the gitfarm origin' "$brief" \
+    "--target crux-cr must say cr uploads its own snapshot and forbid origin pushes"
+  assert_grep "push guard refuses that push" "$brief" "--target crux-cr must say the origin push is refused"
+  assert_no_grep "Push only your" "$brief" "--target crux-cr still invites a branch push"
+  pass "fm-brief.sh: --target crux-cr forbids every branch push to the gitfarm origin"
+}
+
 # A ship task's delivery mode is firstmate's per-task decision, so a missing or
 # unusable value must stop the scaffold instead of silently defaulting. The
 # no-mistakes-prod-only row is the conditional registry policy: it is never a task
@@ -1696,6 +1715,7 @@ test_help_includes_entire_header
 test_ship_modes_generate_clean_briefs
 test_forge_selection_renders_correct_cli
 test_forge_external_renders_the_review_rail
+test_crux_cr_target_forbids_origin_pushes
 test_ship_mode_is_required_and_closed_set
 test_ship_mode_is_explicit_not_registry
 test_delivery_flags_are_refused_where_they_do_not_apply
