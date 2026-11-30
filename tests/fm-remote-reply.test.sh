@@ -49,6 +49,7 @@ while [ "$#" -gt 0 ]; do
     *) exit 90 ;;
   esac
 done
+case "${2:-}" in PATH=*) set -- "$1" "${@:3}" ;; esac  # remote PATH prefix word
 if [ -n "${FM_REMOTE_REPLY_POLL_LOG:-}" ]; then
   printf 'x\n' >> "$FM_REMOTE_REPLY_POLL_LOG"
 fi

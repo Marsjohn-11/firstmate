@@ -95,6 +95,7 @@ while [ "$#" -gt 0 ]; do
     *) exit 90 ;;
   esac
 done
+case "${2:-}" in PATH=*) set -- "$1" "${@:3}" ;; esac  # remote PATH prefix word
 host=$1
 entry=$2
 shift 2
@@ -546,5 +547,42 @@ set -e
 [ "$(cat "$SSH_COUNT")" -eq 1 ] || fail "ambiguous completion was retried"
 [ "$(grep -c mutation "$REMOTE_HOME/mutations")" -eq 1 ] || fail "ambiguous mutation did not execute exactly once"
 pass "unreachable and ambiguous transport failures are surfaced without retry"
+
+# A host whose non-interactive command shell reads no startup file and whose
+# PATH holds only system directories must still reach the entrypoint when
+# ~/.local/bin is its only install location. This fake ssh joins the remote
+# words with spaces as OpenSSH does and hands the string to `<shell> -c` under
+# that minimal PATH, so the remote side does its own expansion.
+ACCOUNT_HOME_FIXTURE="$TMP_ROOT/bare-account"
+mkdir -p "$ACCOUNT_HOME_FIXTURE/.local/bin"
+ln -s "$REMOTE_ROOT/bin/fm-remote-entrypoint.sh" "$ACCOUNT_HOME_FIXTURE/.local/bin/fm-remote-entrypoint.sh"
+BARE_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+if PATH=$BARE_PATH command -v fm-remote-entrypoint.sh >/dev/null 2>&1; then
+  fail "the minimal system PATH already resolves the entrypoint, so the fixture proves nothing"
+fi
+cat > "$FAKEBIN/ssh-bare-path" <<'SH'
+#!/usr/bin/env bash
+while [ "$#" -gt 0 ]; do
+  case "$1" in -o) shift 2 ;; --) shift; break ;; *) exit 90 ;; esac
+done
+shift
+exec env PATH="$FM_FAKE_BARE_PATH" HOME="$FM_FAKE_ACCOUNT_HOME" "$FM_FAKE_REMOTE_SHELL" -c "$*"
+SH
+chmod +x "$FAKEBIN/ssh-bare-path"
+BARE_SHELLS_RUN=
+for remote_shell in /bin/bash /bin/zsh /bin/dash /bin/sh; do
+  [ -x "$remote_shell" ] || continue
+  set +e
+  bare_out=$(FM_SSH_BIN="$FAKEBIN/ssh-bare-path" FM_FAKE_BARE_PATH="$BARE_PATH" \
+    FM_FAKE_ACCOUNT_HOME="$ACCOUNT_HOME_FIXTURE" FM_FAKE_REMOTE_SHELL="$remote_shell" \
+    fm_on ios fm-probe-two.sh 2>&1)
+  bare_rc=$?
+  set -e
+  [ "$bare_rc" -eq 0 ] || fail "under $remote_shell with a system-only PATH the entrypoint in ~/.local/bin was not found (exit $bare_rc): $bare_out"
+  assert_contains "$bare_out" "home=$REMOTE_HOME" "under $remote_shell the bare-PATH call did not reach the remote command"
+  BARE_SHELLS_RUN="$BARE_SHELLS_RUN ${remote_shell##*/}"
+done
+[ -n "$BARE_SHELLS_RUN" ] || fail "no remote command shell was available for the bare-PATH check"
+pass "fm-on reaches ~/.local/bin/fm-remote-entrypoint.sh under a system-only remote PATH (shells:$BARE_SHELLS_RUN)"
 
 echo "ALL TESTS PASSED"

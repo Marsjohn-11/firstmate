@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Fixed remote entrypoint for bin/fm-on.sh.
 #
-# Install this tracked file as fm-remote-entrypoint.sh on the remote account's
-# non-interactive SSH PATH. It accepts protocol metadata plus a base64-encoded
-# NUL argv stream, validates one genuine tracked executable in <root>/bin/fm-*.sh,
-# then stages it for the Firstmate-owned remote job worker. It never accepts a
-# shell command string.
+# Link this tracked file as ~/.local/bin/fm-remote-entrypoint.sh on the remote
+# account; fm-on.sh appends that directory to the remote PATH. It accepts
+# protocol metadata plus a base64-encoded NUL argv stream, validates one genuine
+# tracked executable in <root>/bin/fm-*.sh, then stages it for the
+# Firstmate-owned remote job worker. It never accepts a shell command string.
 #
 # The readiness-owning fm-remote-doctor.sh runs in this plain SSH bootstrap so
 # check mode can inspect worker gaps without changing them and --fix can repair

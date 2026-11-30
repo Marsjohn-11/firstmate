@@ -953,6 +953,7 @@ set -u
 while [ "$#" -gt 0 ]; do
   case "$1" in -o) shift 2 ;; --) shift; break ;; *) exit 90 ;; esac
 done
+case "${2:-}" in PATH=*) set -- "$1" "${@:3}" ;; esac  # remote PATH prefix word
 shift 2  # host, fm-remote-entrypoint.sh
 home_b64=$3
 argv_b64=$4

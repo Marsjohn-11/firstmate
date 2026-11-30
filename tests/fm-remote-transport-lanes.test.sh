@@ -105,6 +105,7 @@ while [ "$#" -gt 0 ]; do
     *) exit 90 ;;
   esac
 done
+case "${2:-}" in PATH=*) set -- "$1" "${@:3}" ;; esac  # remote PATH prefix word
 shift 2
 exec "$FM_FAKE_REMOTE_ENTRYPOINT" "$@"
 SH

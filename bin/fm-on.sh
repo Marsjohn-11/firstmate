@@ -11,7 +11,11 @@
 # bin/fm-*.sh namespace. No per-command table exists.
 #
 # argv is encoded as one NUL-delimited stream and passed through the fixed
-# fm-remote-entrypoint.sh. The remote command's stdin is /dev/null by default,
+# fm-remote-entrypoint.sh. The remote command appends $HOME/.local/bin to the
+# remote shell's own PATH before naming the entrypoint, so a host whose
+# non-interactive command shell reads no startup file still finds the
+# entrypoint there, while a host that already resolves it keeps its existing
+# lookup. The remote command's stdin is /dev/null by default,
 # because remote staging captures stdin to EOF and an open caller stream would
 # block staging indefinitely; a payload caller passes --stdin to forward its
 # own stream as the job's bounded input. stdout and stderr remain separate, and
@@ -41,11 +45,15 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 REG="$DATA/secondmates.md"
 PROTOCOL=1
 
+# Single-quoted on purpose: the remote command shell expands it.
+# shellcheck disable=SC2016
+REMOTE_PATH_PREFIX='PATH="${PATH:+$PATH:}$HOME/.local/bin"'
+
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 encode_base64() {
   base64 | tr -d '\n'
@@ -117,7 +125,7 @@ SSH_ARGS=(
   -o 'SendEnv=-*'
   -o "ServerAliveInterval=$ALIVE_INTERVAL"
   -o "ServerAliveCountMax=$ALIVE_COUNT_MAX"
-  -- "$HOST" fm-remote-entrypoint.sh "$PROTOCOL" "$ROOT_B64" "$HOME_B64" "$ARGV_B64"
+  -- "$HOST" "$REMOTE_PATH_PREFIX" fm-remote-entrypoint.sh "$PROTOCOL" "$ROOT_B64" "$HOME_B64" "$ARGV_B64"
 )
 if [ "$STDIN_MODE" = caller ]; then
   exec "$SSH_BIN" "${SSH_ARGS[@]}"

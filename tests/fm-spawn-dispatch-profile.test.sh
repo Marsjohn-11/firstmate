@@ -2274,6 +2274,7 @@ set -eu
 while [ "$#" -gt 0 ]; do
   case "$1" in -o) shift 2 ;; --) shift; break ;; *) exit 90 ;; esac
 done
+case "${2:-}" in PATH=*) set -- "$1" "${@:3}" ;; esac  # remote PATH prefix word
 [ "$#" -eq 6 ] && [ "$1" = inherit-host ] && [ "$2" = fm-remote-entrypoint.sh ] && [ "$3" = 1 ] || exit 91
 remote_root=$(printf '%s' "$4" | base64 --decode)
 remote_home=$(printf '%s' "$5" | base64 --decode)

@@ -29,6 +29,7 @@ while [ "$#" -gt 0 ]; do
     *) exit 90 ;;
   esac
 done
+case "${2:-}" in PATH=*) set -- "$1" "${@:3}" ;; esac  # remote PATH prefix word
 # After --: host, entrypoint, protocol, root, home, argv.
 [ "$#" -eq 6 ] || exit 92
 argv=$6

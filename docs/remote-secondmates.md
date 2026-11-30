@@ -53,12 +53,15 @@ Its [script header](../bin/fm-on.sh) owns the keepalive defaults and environment
 ### Remote clone and entrypoint
 
 1. Clone Firstmate on the remote host at an absolute code-root path.
-2. Expose that clone's fixed entrypoint on the account's non-interactive SSH `PATH`, for example:
+2. Link that clone's fixed entrypoint into `~/.local/bin`:
 
 ```sh
 mkdir -p ~/.local/bin
 ln -s /absolute/path/to/firstmate/bin/fm-remote-entrypoint.sh ~/.local/bin/fm-remote-entrypoint.sh
 ```
+
+`fm-on.sh` appends `$HOME/.local/bin` to the remote command's `PATH`, so this link is enough even when the host's non-interactive SSH shell reads no startup file and its `PATH` holds only system directories.
+An entrypoint that already resolves earlier on that `PATH` keeps winning.
 
 The entrypoint accepts encoded argv for genuine executable `bin/fm-*.sh` files only.
 It never accepts a shell command string.
