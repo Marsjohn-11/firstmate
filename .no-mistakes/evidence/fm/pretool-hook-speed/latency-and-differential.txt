@@ -1,0 +1,8 @@
+Per-call wall time of the real hook, mean of 100 runs
+cd       base=15.4ms  change=5.8ms
+sub      base=11.8ms  change=7.0ms
+cd-deny  base=192.9ms  change=165.5ms
+
+Differential corpus (real hooks, plain primary clone fixtures, base c573a705 vs change dd6fdf80):
+cd: payloads=668 deny=36 identical=yes jq_forks base=1336 change=416
+sub: payloads=940 deny=57 identical=yes jq_forks base=940 change=280

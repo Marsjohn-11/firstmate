@@ -1,0 +1,22 @@
+== cd guard (plain primary clone, change) ==
+rc=0 jq_forks=0  git status: allow, no jq
+rc=2 jq_forks=2  cd projects/foo: deny
+rc=2 jq_forks=2  unicode-escaped cd: deny via jq
+rc=2 jq_forks=2  backslash-escaped c\d: deny
+rc=2 jq_forks=2  quoted c""d: deny
+rc=2 jq_forks=2  line-continued c\<nl>d: deny
+rc=2 jq_forks=2  ANSI-C $'\x63d': deny
+rc=2 jq_forks=2  pushd /tmp: deny
+rc=0 jq_forks=2  subshell cd: allow
+== cd guard in linked task worktree ==
+rc=0 jq_forks=2  cd in task worktree: inert allow
+== subagent guard (plain primary clone with state/, change) ==
+rc=0 jq_forks=0  Read: allow, no jq
+rc=2 jq_forks=1  Agent: deny
+rc=2 jq_forks=1  unicode-escaped Task: deny via jq
+rc=0 jq_forks=1  TaskOutput (observe-only): allow
+rc=0 jq_forks=1  mcp tool: allow
+rc=0 jq_forks=1  Write mentioning agent: allow via jq
+rc=0 jq_forks=1  70KB stem-free Write: allow via jq (64KiB bound)
+rc=2 jq_forks=1  70KB Agent: deny
+rc=0 jq_forks=1  Agent with FM_ALLOW_SUBAGENT=1: allow
