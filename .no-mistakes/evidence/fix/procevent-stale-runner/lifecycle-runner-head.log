@@ -1,0 +1,7 @@
+ok - all registration owner transitions wait for the prior extension runner
+ok - an extension launch replaces the runner record a dead owner left behind
+ok - an extension launch keeps a runner record whose recorded process is alive
+ok - retiring one extension source does not wait on a sibling's live poll
+
+all extension-binding tests passed
+exit=0

@@ -1,0 +1,47 @@
+=== before fix (base 35a1b8e6): /tmp/fmval/base ===
+$ /tmp/fmval/base/bin/fm-procevent.sh register-extension file-signal feed-a --config-ref file:/tmp/fm-lab.E5AnQV/a.txt
+registered: feed-a (file-signal from org.firstmate.example.file-signal@1.0.0)
+owner-token: <redacted>
+retire: bin/fm-procevent.sh retire feed-a --if-owner sha256:de494cd93b2162f13dc0b0d11343e08c71aa5a29743a925b66f196d47aeaf447
+[exit 0]
+
+--- Scenario 1: runner died mid-poll, leaving feed-a.runner with a dead pid ---
+planted state/procevent/feed-a.runner = 2075621 (kill -0: dead)
+$ /tmp/fmval/base/bin/fm-procevent.sh start feed-a
+capture failed: cannot create feed-a.runner
+error: cannot safely stage the extension result
+[exit 1]
+runner record after start: present
+$ /tmp/fmval/base/bin/fm-procevent.sh list
+SOURCE                       ADAPTER      OWNER      PENDING
+feed-a                       file-signal  none       0
+feed-b                       file-signal  none       0
+[exit 0]
+
+--- Scenario 2: runner record names a live pid ---
+re-registered feed-a
+planted state/procevent/feed-a.runner = 2078743 (alive)
+$ timeout 60 /tmp/fmval/base/bin/fm-procevent.sh start feed-a
+capture failed: cannot create feed-a.runner
+error: cannot safely stage the extension result
+[exit 1]
+runner record after refused start: present (2078743)
+manual recovery: confirm pid not a runner, rm runner record, start again
+$ /tmp/fmval/base/bin/fm-procevent.sh start feed-a  (signal written after 3s)
+not-autohandled: feed-a (left for the handler; still unacknowledged)
+retired: feed-a (adapter classified the captured result terminal)
+captured: ./feed-a.1.result
+[exit 0]
+
+--- Scenario 3: retire feed-b while sibling feed-a is mid-poll on the same binding ---
+re-registered feed-a
+feed-a start pid 2085686 polling: yes
+$ /tmp/fmval/base/bin/fm-procevent.sh retire feed-b --if-owner <token>
+error: cannot prove external adapter cleanup; source remains registered: feed-b
+[exit 1] after 0s
+feed-b.source: present; feed-a.source: present; feed-a runner alive: yes
+feed-a poll completed exit=0
+$ /tmp/fmval/base/bin/fm-procevent.sh list
+SOURCE                       ADAPTER      OWNER      PENDING
+feed-b                       file-signal  none       0
+[exit 0]
