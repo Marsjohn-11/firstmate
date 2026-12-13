@@ -1,0 +1,31 @@
+# task m1 on tmux, recorded claude_session_id=2493ce4d-11b5-4047-a095-c6c06f1510e4; transcript present: yes
+$ fm-control.sh m1 relaunch --backend hc --note 'moved to hc'
+relaunched m1 harness=claude from=claude model=default effort=default backend=hc endpoint=fm-hclab-livea-3377198-5424:t3 worktree=/tmp/fmlive.GjJ8Io/user-home/.treehouse/proj-0d624f/1/proj
+exit code: 
+--- record after move:
+window=fm-hclab-livea-3377198-5424:t3
+worktree=/tmp/fmlive.GjJ8Io/user-home/.treehouse/proj-0d624f/1/proj
+backend=hc
+hc_core=c0d395fc61bf241a963f409e408e9779
+claude_session_id=2493ce4d-11b5-4047-a095-c6c06f1510e4
+--- replacement process on core A t3 (argv session flags):
+(see argv line below)
+--- old tmux window fm-m1 still present?
+closed
+# task m2 on tmux, recorded claude_session_id=088e8443-2cd7-421d-af7b-1960a3213511; transcript present: no
+$ fm-control.sh m2 relaunch --backend hc --note 'moved to hc'
+notice: Claude has no transcript for task m2's recorded session under /tmp/fmlive.GjJ8Io/claude-cfg, so the moved Claude agent starts a fresh conversation from the brief and the progress note
+relaunched m2 harness=claude from=claude model=default effort=default backend=hc endpoint=fm-hclab-livea-3377198-5424:t4 worktree=/tmp/fmlive.GjJ8Io/user-home/.treehouse/proj-0d624f/2/proj
+exit code: 
+--- record after move:
+window=fm-hclab-livea-3377198-5424:t4
+worktree=/tmp/fmlive.GjJ8Io/user-home/.treehouse/proj-0d624f/2/proj
+backend=hc
+hc_core=c0d395fc61bf241a963f409e408e9779
+claude_session_id=a988833c-5b23-4309-af50-6c3c4d95ae43
+--- replacement process on core A t4 (argv session flags):
+(see argv line below)
+--- old tmux window fm-m2 still present?
+closed
+core A t3: --resume 2493ce4d-11b5-4047-a095-c6c06f1510e4
+core A t4: --session-id a988833c-5b23-4309-af50-6c3c4d95ae43

@@ -1,0 +1,11 @@
+$ FM_HC_SOCKET=<core B socket> HERDR_SESSION=<herdr lab> fm-control.sh p1a relaunch --backend herdr --note moved
+error: task p1a's endpoint reads 'unreadable' rather than a positively classified state; refusing to send a lifecycle command into an unattributed endpoint
+error: relaunch of p1a failed while stopping the old agent and its state is 'unreadable', so it was not proven stopped; its original instructions were restored and the durable record was retained for recovery
+exit code: 1
+
+--- core A t1 afterwards (original agent still runs):
+{"state":"live","fg":"claude"}
+--- herdr lab panes (no replacement may start):
+{"id":"cli:pane:list","result":{"panes":[],"type":"pane_list"}}
+--- record unchanged?
+record byte-identical

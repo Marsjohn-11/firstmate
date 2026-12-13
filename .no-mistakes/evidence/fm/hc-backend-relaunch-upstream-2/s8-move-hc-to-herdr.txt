@@ -1,0 +1,19 @@
+# task m1 on hc core A t3; its agent has exited (terminal at the login shell)
+$ HERDR_SESSION=<herdr lab session> fm-control.sh m1 relaunch --backend herdr --note 'back to herdr'
+relaunched m1 harness=claude from=claude model=default effort=default backend=herdr endpoint=fm-lab-livemv3-3438053-2737:w1:p2 worktree=/tmp/fmlive.GjJ8Io/user-home/.treehouse/proj-0d624f/1/proj
+--- record after move:
+window=fm-lab-livemv3-3438053-2737:w1:p2
+worktree=/tmp/fmlive.GjJ8Io/user-home/.treehouse/proj-0d624f/1/proj
+backend=herdr
+herdr_session=fm-lab-livemv3-3438053-2737
+herdr_workspace_id=w1
+herdr_tab_id=w1:t2
+herdr_pane_id=w1:p2
+claude_session_id=2493ce4d-11b5-4047-a095-c6c06f1510e4
+--- herdr lab panes:
+{"pane_id":"w1:p2","cwd":"/tmp/fmlive.GjJ8Io/user-home/.treehouse/proj-0d624f/1/proj","agent":"claude"}
+--- old hc terminal t3 on core A:
+(hc get t3: not_found - the old terminal was closed)
+replacement process: 3832862 claude --dangerously-skip-permissions --add-dir /tmp
+replacement process: 3832888 /local/home/marsjohn/.toolbox/tools/claude-code/2.1.
+replacement process: 3833104 /local/home/marsjohn/.toolbox/tools/claude-code/2.1.

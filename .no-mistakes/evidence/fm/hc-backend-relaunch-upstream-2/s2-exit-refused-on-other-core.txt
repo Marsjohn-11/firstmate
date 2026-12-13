@@ -1,0 +1,12 @@
+$ FM_HC_SOCKET=<core B socket> fm-control.sh p1a exit
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fmlive.GjJ8Io/home
+error: task p1a's endpoint reads 'unreadable' rather than a positively classified state; refusing to send a lifecycle command into an unattributed endpoint
+exit code: 1
+
+--- core A t1 afterwards (real agent must still run):
+{"state":"live","fg":"claude","labels":"fm-p1a"}
+--- record unchanged?
+record byte-identical
+--- core B t1 input received?
+(26-12-12 18:21:04) <0> [~/.no-mistakes/worktrees/a11d147d43e4/01M9NQGJ5PS380DT1JX0M9VVXW]
+dev-dsk-marsjohn-mega-2b-1272e34d %

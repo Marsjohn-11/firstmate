@@ -1,0 +1,10 @@
+# the agent on core A has exited; its terminal is back at the login shell
+{"core":"A","state":"live","fg":"zsh","task":"fm-p1a"}
+
+$ FM_HC_SOCKET=<core B socket> fm-control.sh p1a exit
+error: task p1a's endpoint reads 'unreadable' rather than a positively classified state; refusing to send a lifecycle command into an unattributed endpoint
+exit code: 1
+
+$ FM_HC_SOCKET=<core A socket, recorded core> fm-control.sh p1a exit
+already-stopped p1a harness=claude backend=hc endpoint=fm-hclab-livea-3377198-5424:t1 worktree=/local/home/marsjohn/.treehouse/proj-0d624f/1/proj
+exit code: 0

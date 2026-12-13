@@ -1,0 +1,31 @@
+# core A: t1 finished (labels fm-p1a); core B: t1 not_found
+$ FM_HC_SOCKET=<core B socket> fm-control.sh p1a relaunch --note recover
+error: task p1a's endpoint fm-hclab-livea-3377198-5424:t1 reads 'missing', but the hc terminal could not be proven gone: it is not on the core the task was created on, that core could not be read, or its terminal could not be classified; exit will not claim an agent stopped at an address it cannot trust, nor send lifecycle input to one
+error: relaunch of p1a failed while stopping the old agent and its state is 'missing', so it was not proven stopped; its original instructions were restored and the durable record was retained for recovery
+exit code: 1
+--- core A terminals after the refused recovery:
+jq: error (at <stdin>:1): Cannot index number with string "address"
+record byte-identical
+
+# remove core A t1 too, so the recorded core answers not_found
+{"error":{"hint":"see `hc ls --all`","kind":"not_found","message":"no terminal \"t1\""}}
+$ FM_HC_SOCKET=<core B socket> fm-control.sh p1a relaunch --note recover
+error: task p1a's endpoint fm-hclab-livea-3377198-5424:t1 reads 'missing', but the hc terminal could not be proven gone: it is not on the core the task was created on, that core could not be read, or its terminal could not be classified; exit will not claim an agent stopped at an address it cannot trust, nor send lifecycle input to one
+error: relaunch of p1a failed while stopping the old agent and its state is 'missing', so it was not proven stopped; its original instructions were restored and the durable record was retained for recovery
+exit code: 1
+record byte-identical
+
+$ FM_HC_SOCKET=<core A socket, recorded core> fm-control.sh p1a relaunch --note recover
+warning: /tmp/fmlive.GjJ8Io/home/data/p1a/launch-brief.md records no ship branch; defaulting to legacy branch fm/p1a
+warning: /tmp/fmlive.GjJ8Io/home/data/p1a/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode local-only - confirm its definition of done matches
+notice: p1a ships mode=local-only while the standing posture for proj is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+relaunched p1a harness=claude from=claude model=default effort=default backend=hc endpoint=fm-hclab-livea-3377198-5424:t2 worktree=/local/home/marsjohn/.treehouse/proj-0d624f/1/proj
+exit code: 0
+--- core A terminals now:
+jq: error (at <stdin>:1): Cannot index number with string "address"
+--- record now:
+window=fm-hclab-livea-3377198-5424:t2
+hc_terminal=t2
+hc_core=c0d395fc61bf241a963f409e408e9779
+claude_session_id=91a4103d-8034-4a20-ae8f-9726177ef410
+phase=complete
