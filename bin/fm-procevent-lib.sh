@@ -112,7 +112,7 @@ fm_procevent_any_registered() {
 #
 # The bound is a lease on the OWNING STATE ROOT. Owner-presence operations
 # refresh it, an attached public start keeps it fresh while its caller remains
-# attached, and the watcher's reconcile cycle keeps it fresh in a live home.
+# attached, and the watcher's liveness beacon keeps it fresh in a live home.
 # A guard proves the runner's owner is still there by reading that lease from
 # the physical state root recorded in the claim. After two consecutive checks
 # cannot prove both the root identity and a fresh lease, it stops the runner's

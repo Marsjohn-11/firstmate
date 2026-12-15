@@ -498,6 +498,23 @@ _event_cap_fails=0
 # find it.
 beat() {
   touch "$STATE/.last-watcher-beat"
+  procevent_owner_lease_beat
+}
+
+# A live watcher is what the process-event owner lease certifies, so the lease
+# follows this beacon rather than only the reconcile step. A busy cycle can
+# spend longer than the lease before it reaches reconcile while these beats keep
+# the beacon fresh, and every runner's guard would then stop its runner as if
+# the home were gone. The watcher is never a runner, so this refresh does not
+# consult the runner marker. At most one refresh per 30 seconds.
+WATCHER_LEASE_AT=
+procevent_owner_lease_beat() {
+  [ -d "$STATE/procevent" ] || return 0
+  if [ -n "$WATCHER_LEASE_AT" ] && [ $((SECONDS - WATCHER_LEASE_AT)) -lt 30 ]; then
+    return 0
+  fi
+  fm_procevent_owner_lease_touch "$STATE" 2>/dev/null || return 0
+  WATCHER_LEASE_AT=$SECONDS
 }
 
 # bin/fm-classify-lib.sh's bounded per-item loops cost per item while this
