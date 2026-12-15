@@ -1001,6 +1001,56 @@ wait_for "$HORPHAN/state/worker-4.inbox/001.msg" \
   || fail "the recovered capture did not reach its owning worker's steering inbox"
 pass "a capture interrupted before its result commit does not wedge its source"
 
+# --- end-user-aligned regression: a runner slow to claim is not a failure ----
+# On a loaded host a runner can need longer than the confirm window to claim.
+# Judging it failed at the window's end announced every source of a busy home
+# as unstartable while each was starting. A launch not yet proved stays pending
+# for the next cycle, which proves it from the launch stamp it left, and only a
+# launch still unproved one full cycle later is failed.
+# The stand-in holds the runner at its first process-group check, before it
+# can claim, for as long as the test needs it to be slow.
+STALL_BIN=$(fm_fakebin "$TMP_ROOT/ps-stall-stub")
+STALL_STARTED="$TMP_ROOT/ps-stall-started"
+STALL_RELEASE="$TMP_ROOT/ps-stall-release"
+STALL_REAL_PS=$(command -v ps)
+export STALL_STARTED STALL_RELEASE STALL_REAL_PS
+cat > "$STALL_BIN/ps" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *'-o pgid='*)
+    printf 'held\n' > "$STALL_STARTED"
+    while [ ! -e "$STALL_RELEASE" ]; do
+      [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ] || exit 75
+      sleep 0.02
+    done
+    ;;
+esac
+exec "$STALL_REAL_PS" "$@"
+SH
+chmod +x "$STALL_BIN/ps"
+HSLOW="$TMP_ROOT/hslow"; new_home "$HSLOW"
+SLOW_TRIGGER="$TMP_ROOT/slow-hold"
+pe_register "$HSLOW" lavish slow-src -- "$BLOCKER" "$SLOW_TRIGGER" "slow payload" >/dev/null
+rm -f "$STALL_STARTED" "$STALL_RELEASE"
+slow_rc=0
+slow_out=$(FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=1 PATH="$STALL_BIN:$PATH" pe "$HSLOW" reconcile) || slow_rc=$?
+[ "$slow_rc" -eq 0 ] || { touch "$STALL_RELEASE"; fail "a launch still starting was reported failed: $slow_out"; }
+assert_contains "$slow_out" "pending=1" "a launch still starting was not held pending: $slow_out"
+assert_contains "$slow_out" "failed=0" "a launch still starting was counted failed: $slow_out"
+[ "$(launch_failed_wake_count "$HSLOW" slow-src)" = 0 ] \
+  || { touch "$STALL_RELEASE"; fail "a launch still starting was announced as a failure"; }
+touch "$STALL_RELEASE"
+wait_for "$FM_PROCEVENT_CLAIM_ROOT/slow-src.claim" || fail "the slow runner never claimed"
+slow_out=$(FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=1 pe "$HSLOW" reconcile) \
+  || fail "the next cycle failed a launch that had proved itself: $slow_out"
+assert_contains "$slow_out" "failed=0" "a launch that proved itself late was counted failed: $slow_out"
+assert_contains "$slow_out" "pending=0" "a proved launch stayed pending: $slow_out"
+[ "$(launch_failed_wake_count "$HSLOW" slow-src)" = 0 ] \
+  || fail "a launch that proved itself late was announced as a failure"
+touch "$SLOW_TRIGGER"
+pe "$HSLOW" retire slow-src >/dev/null 2>&1 || true
+pass "a runner slower than the confirm window is held pending, not failed"
+
 # --- end-user-aligned regression: an orphaned capture keeps its owner ---------
 # An unacknowledged capture belongs to whoever it was routed to. Retiring the
 # board it came from orphans that capture without handing it to anyone, so a
@@ -2272,17 +2322,22 @@ awk '/^argv:$/ { print; exit } { print }' "$EP_SOURCE" > "$TMP_ROOT/episode-bad.
   || fail "could not prepare the damaged episode registration"
 ep_damage() { cat "$TMP_ROOT/episode-bad.source" > "$EP_SOURCE"; }
 ep_repair() { cat "$TMP_ROOT/episode-good.source" > "$EP_SOURCE"; }
-ep_reconcile() {  # <expected-fragment> <expected-exit-nonzero:0|1> <msg>; sets ep_out
+ep_reconcile() {  # <expected-fragment> <expected-exit: 0 zero, 1 nonzero, 2 either> <msg>; sets ep_out
   local rc=0
-  ep_out=$(FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=2 pe "$HEP" reconcile) || rc=$?
+  ep_out=$(FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS="${EP_WINDOW:-2}" pe "$HEP" reconcile) || rc=$?
   assert_contains "$ep_out" "$1" "$3: $ep_out"
-  if [ "$2" -eq 1 ]; then
+  if [ "$2" -eq 2 ]; then
+    :
+  elif [ "$2" -eq 1 ]; then
     [ "$rc" -ne 0 ] || fail "$3 (reconcile exited 0): $ep_out"
   else
     [ "$rc" -eq 0 ] || fail "$3 (reconcile exited $rc): $ep_out"
   fi
 }
 ep_damage
+ep_reconcile "pending=1" 0 "a launch not yet proved was not held for the next cycle"
+[ "$(launch_failed_wake_count "$HEP" episode-src)" = 0 ] \
+  || fail "a launch was announced failed before a later cycle judged it: $ep_out"
 ep_reconcile "failed=1" 1 "a launch that never proved its claim was not reported failed"
 [ "$(launch_failed_wake_count "$HEP" episode-src)" = 1 ] \
   || fail "a launch that could not confirm was not announced: $ep_out"
@@ -2316,8 +2371,14 @@ ep_reconcile "failed=1" 1 "the second cycle stopped relaunching a source that ca
 [ "$(launch_failed_wake_count "$HEP" episode-src)" = 1 ] \
   || fail "the same failure episode was announced twice: $ep_out"
 ep_repair
-ep_reconcile "started=1" 0 "a repaired source did not confirm"
-assert_contains "$ep_out" "failed=0" "a repaired source was still reported failed: $ep_out"
+# The launch the last damaged cycle left pending is judged here too: failed if
+# it died on the damaged registration, or proved if it was still starting and
+# read the repaired one. Either is right, so only this cycle's own launch is
+# required to confirm. A healthy launch settles on the first poll, so a wide
+# window costs nothing.
+EP_WINDOW=60 ep_reconcile "started=" 2 "a repaired source did not confirm"
+case "$ep_out" in *started=0*) fail "a repaired source did not confirm: $ep_out" ;; esac
+assert_contains "$ep_out" "pending=0" "a repaired source's launch was left pending: $ep_out"
 [ "$(launch_failed_wake_count "$HEP" episode-src)" = 1 ] \
   || fail "a confirmed launch produced a launch-failed wake: $ep_out"
 for _ in $(seq 1 100); do
@@ -2327,6 +2388,7 @@ done
 [ ! -e "$FM_PROCEVENT_CLAIM_ROOT/episode-src.claim" ] \
   || fail "the confirmed episode runner never released its claim"
 ep_damage
+ep_reconcile "pending=1" 0 "a launch after recovering was not held for the next cycle"
 ep_reconcile "failed=1" 1 "a source that failed again after recovering was not reported failed"
 [ "$(launch_failed_wake_count "$HEP" episode-src)" = 2 ] \
   || fail "a new failure episode after a confirmed launch was not announced: $ep_out"
@@ -2359,6 +2421,8 @@ if ! { awk '/^argv:$/ { print; exit } { print }' "$LK_SOURCE" > "$LK_SOURCE.tmp"
   && cat "$LK_SOURCE.tmp" > "$LK_SOURCE" && rm -f -- "$LK_SOURCE.tmp"; }; then
   fail "could not damage the long-id registration"
 fi
+# The first cycle holds the unproved launch; the next one judges it.
+FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=2 pe "$HLK" reconcile >/dev/null || true
 lk_out=$(FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=2 pe "$HLK" reconcile) || true
 assert_contains "$lk_out" "failed=1" "the long-id launch was not reported failed: $lk_out"
 lk_key=$(launch_failed_wake_keys "$HLK" "$LK_ID")
@@ -2389,6 +2453,13 @@ if ! awk '/^argv:$/ { print; exit } { print }' "$UF_SOURCE" > "$UF_SOURCE.tmp"; 
 fi
 mv "$UF_SOURCE.tmp" "$UF_SOURCE" || fail "could not damage the unstartable registration"
 chmod 0600 "$UF_SOURCE"
+uf_rc=0
+uf_out=$(FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=2 pe "$HUF" reconcile) || uf_rc=$?
+assert_contains "$uf_out" "started=0" \
+  "reconcile counted a runner that never started as a start: $uf_out"
+assert_contains "$uf_out" "pending=1" \
+  "reconcile did not hold the launch it could not yet confirm: $uf_out"
+# The next cycle finds no launch stamp from that launch and judges it failed.
 uf_rc=0
 uf_out=$(FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=2 pe "$HUF" reconcile) || uf_rc=$?
 assert_contains "$uf_out" "started=0" \
@@ -2464,8 +2535,12 @@ ZP_TRIGGER="$TMP_ROOT/zeropad-trigger"
 pe_register "$HZP" lavish zeropad-src -- "$BLOCKER" "$ZP_TRIGGER" "zeropad" >/dev/null
 zp_rc=0
 zp_out=$(FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=08 pe "$HZP" reconcile 2>/dev/null) || zp_rc=$?
-assert_contains "$zp_out" "started=1" \
-  "a zero-padded confirm window lost the launch reconcile started: $zp_out"
+# On a loaded host the launch may still be starting when the window ends and be
+# held for the next cycle; either way it must not be lost or failed.
+case "$zp_out" in
+  *started=1*|*pending=1*) ;;
+  *) fail "a zero-padded confirm window lost the launch reconcile started: $zp_out" ;;
+esac
 assert_contains "$zp_out" "failed=0" \
   "a zero-padded confirm window reported a healthy launch as failed: $zp_out"
 [ "$zp_rc" -eq 0 ] || fail "a zero-padded confirm window made reconcile exit non-zero: $zp_out"
@@ -2497,7 +2572,9 @@ for iw_value in 5s 0 700; do
 done
 # The refusal costs the source nothing: it still arms on the next run with a
 # usable value.
-iw_ok=$(pe "$HIW" reconcile)
+# A healthy launch settles on its first poll, so a wide window costs nothing
+# and keeps a loaded host from holding this launch for the next cycle.
+iw_ok=$(FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=60 pe "$HIW" reconcile)
 assert_contains "$iw_ok" "started=1" \
   "the source did not arm once its confirm window was usable: $iw_ok"
 assert_contains "$iw_ok" "failed=0" \

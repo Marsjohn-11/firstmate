@@ -76,10 +76,12 @@
 #            start would otherwise be counted exactly like one that is
 #            listening, and a wedged source would go on presenting as armed.
 #            Every launch is counted as `started` only after the source is
-#            observed owned or its launch-pacing stamp has moved, `failed`
-#            otherwise, and any failure also makes this command exit non-zero.
-#            One bounded window covers a whole cycle's launches
-#            (FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS; docs/configuration.md).
+#            observed owned or its launch-pacing stamp has moved. One bounded
+#            window covers a whole cycle's launches
+#            (FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS; docs/configuration.md); a
+#            launch not proved inside it is counted `pending` and judged by the
+#            next reconcile, `started` if its evidence appeared since and
+#            `failed` otherwise. Any failure makes this command exit non-zero.
 #            A launch that fails to confirm is also announced as a durable
 #            `check` wake, once per failure episode - keyed by the registration
 #            identity it ran under and ended by a later launch of that source
@@ -431,6 +433,7 @@ runner_file()  { printf '%s/%s.runner\n' "$REG" "$1"; }
 staging_file() { printf '%s/.%s.%s.output\n' "$REG" "$1" "$2"; }
 stranded_file() { printf '%s/.%s.stranded\n' "$REG" "$1"; }
 launch_failed_file() { printf '%s/.%s.launch-failed\n' "$REG" "$1"; }
+launch_pending_file() { printf '%s/.%s.launch-pending\n' "$REG" "$1"; }
 
 # Let the source's own adapter apply and acknowledge one captured result. See
 # the header for why this exists and what each exit means. An already
@@ -1709,7 +1712,7 @@ stranded_leaderless_detail() {  # <source-id>
 
 cmd_reconcile() {
   local rec id published started=0 stopped=0 uncertain=0 failed=0 claim owner pid token identity claim_state stop_state task_pending
-  local launch_identity launch_stamp launch_mark unconfirmed entry
+  local launch_identity launch_stamp launch_mark unconfirmed entry pending=0 verdict
   local -a launched=()
   # Rejected before anything is launched, and by name. A window this command
   # cannot use makes every launch unconfirmable, so validating it later would
@@ -1809,6 +1812,18 @@ cmd_reconcile() {
             && launch_stamp=$(fm_procevent_launch_floor_stamp_path "$STATE" "$id" "$launch_identity"); then
             launch_mark=$(cat -- "$launch_stamp" 2>/dev/null || true)
           fi
+          # Settle the launch an earlier cycle left pending before replacing it.
+          verdict=$(take_pending_launch "$id" "$launch_identity")
+          case "$verdict" in
+            proved)
+              started=$((started + 1))
+              rm -f -- "$(launch_failed_file "$id")"
+              ;;
+            unproved)
+              failed=$((failed + 1))
+              report_launch_failure "$id" "$launch_identity" || true
+              ;;
+          esac
           fm_procevent_source_lock_release "$id"
           detach_runner "$id"
           launched+=("$id"$'\t'"$launch_identity"$'\t'"$launch_mark")
@@ -1839,8 +1854,13 @@ cmd_reconcile() {
           uncertain=$((uncertain + 1))
         elif [ "$claim_state" -eq 0 ]; then
           # A live owner is the same evidence confirmation reads, however the
-          # runner was started, so it ends any launch-failure episode here.
+          # runner was started, so it ends any launch-failure episode here,
+          # and proves a launch an earlier cycle left pending.
           rm -f -- "$(launch_failed_file "$id")"
+          if [ -e "$(launch_pending_file "$id")" ]; then
+            rm -f -- "$(launch_pending_file "$id")"
+            started=$((started + 1))
+          fi
           rm -f -- "$REG/.$id.cleanup-failed"
         fi
       fi
@@ -1855,17 +1875,52 @@ cmd_reconcile() {
       launch_identity=${entry#*$'\t'}
       launch_identity=${launch_identity%%$'\t'*}
       if launch_entry_listed "$entry" "$unconfirmed"; then
-        failed=$((failed + 1))
-        report_launch_failure "$id" "$launch_identity" || true
+        # Not proved inside this cycle's window is not proof of failure: a
+        # runner on a loaded host can take longer than the window to claim.
+        # Hold it for the next cycle, which proves it from the launch stamp
+        # or fails it (take_pending_launch). Without an identity no later
+        # cycle could read that stamp, so that launch is judged here.
+        if [ -n "$launch_identity" ] \
+          && (umask 077; printf '%s\t%s\n' "$launch_identity" "${entry##*$'\t'}" \
+            > "$(launch_pending_file "$id")"); then
+          pending=$((pending + 1))
+        else
+          failed=$((failed + 1))
+          report_launch_failure "$id" "$launch_identity" || true
+        fi
       else
         started=$((started + 1))
         rm -f -- "$(launch_failed_file "$id")"
       fi
     done
   fi
-  printf 'reconciled: published=%s started=%s stopped=%s uncertain=%s failed=%s\n' \
-    "$published" "$started" "$stopped" "$uncertain" "$failed"
+  printf 'reconciled: published=%s started=%s stopped=%s uncertain=%s failed=%s pending=%s\n' \
+    "$published" "$started" "$stopped" "$uncertain" "$failed" "$pending"
   [ "$failed" -eq 0 ]
+}
+
+# Take the launch an earlier cycle could not prove inside its window: "proved"
+# when its launch stamp has moved since that launch, "unproved" when it has not,
+# "none" when nothing is pending for this registration generation. The record
+# is consumed either way, so each pending launch is judged exactly once.
+take_pending_launch() {  # <source-id> <registration-identity>
+  local id=$1 file identity='' before='' stamp mark=''
+  file=$(launch_pending_file "$id")
+  [ -f "$file" ] || { printf 'none\n'; return 0; }
+  IFS=$'\t' read -r identity before < "$file" || true
+  rm -f -- "$file"
+  if [ -z "$identity" ] || [ "$identity" != "$2" ]; then
+    printf 'none\n'
+    return 0
+  fi
+  if stamp=$(fm_procevent_launch_floor_stamp_path "$STATE" "$id" "$identity"); then
+    mark=$(cat -- "$stamp" 2>/dev/null || true)
+  fi
+  if [ -n "$mark" ] && [ "$mark" != "$before" ]; then
+    printf 'proved\n'
+  else
+    printf 'unproved\n'
+  fi
 }
 
 launch_entry_listed() {  # <entry> <newline-separated entries>
@@ -2260,7 +2315,7 @@ cmd_retire() {
   rm -f -- "$(source_file "$id")"
   rm -f -- "$(runner_file "$id")"
   rm -f -- "$(stranded_file "$id")"
-  rm -f -- "$(launch_failed_file "$id")"
+  rm -f -- "$(launch_failed_file "$id")" "$(launch_pending_file "$id")"
   rm -f -- "$REG/.$id.cleanup-failed"
   rm -f -- "$REG/.$id.reply."*
   fm_procevent_source_lock_release "$id"
