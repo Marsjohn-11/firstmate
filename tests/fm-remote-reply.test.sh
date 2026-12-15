@@ -420,6 +420,40 @@ grep -Fxq 'working [corr=1111111111111111]: second generation' "$PARENT/state/io
   || fail "relay invented an emission time for a legacy source event"
 pass "later generations cannot invalidate an unacknowledged ingested result"
 
+# A source can capture the same window twice, for example when its first capture
+# was left unhandled and the next poll started from the same cursor. Once the
+# twin is ingested and the cursor has moved on, the leftover generation no
+# longer continues the cursor, and refusing it kept it re-announced on every
+# reconcile with nothing able to settle it. A byte-identical twin that is already
+# ingested is settled without ingesting or re-arming; anything else behind the
+# cursor still refuses.
+INBOX="$PARENT/state/procevent-inbox"
+cp "$RESULT_TWO" "$INBOX/$SID.90.result"
+cp "$INBOX/$SID.2.adapter" "$INBOX/$SID.90.adapter"
+cursor_before=$(cat "$PARENT/state/remote-replies/ios.cursor")
+registration_before=$(ls -i "$PARENT/state/procevent/$SID.source" 2>/dev/null || true)
+out=$(remote_env "$ADAPTER" handle ios 90 "$INBOX/$SID.90.result" 2>&1) \
+  || fail "an already-ingested twin generation was refused: $out"
+assert_contains "$out" 'ingested: ios appended=0' "an already-ingested twin generation was not settled as a replay: $out"
+assert_contains "$out" "handled: remote-reply-ios 90" "an already-ingested twin generation was left unacknowledged: $out"
+[ "$(grep -cF 'working [corr=1111111111111111]' "$PARENT/state/ios.status")" -eq 1 ] \
+  || fail "settling a twin generation duplicated its parent status"
+[ "$(cat "$PARENT/state/remote-replies/ios.cursor")" = "$cursor_before" ] \
+  || fail "settling a twin generation moved the cursor"
+[ "$(ls -i "$PARENT/state/procevent/$SID.source" 2>/dev/null || true)" = "$registration_before" ] \
+  || fail "settling a twin generation re-armed the live source"
+sed 's/^reason=$/reason=replayed/' "$RESULT_TWO" > "$INBOX/$SID.91.result"
+cp "$INBOX/$SID.2.adapter" "$INBOX/$SID.91.adapter"
+set +e
+remote_env "$ADAPTER" handle ios 91 "$INBOX/$SID.91.result" > "$TMP_ROOT/handle-behind.out" 2>&1
+behind_rc=$?
+set -e
+[ "$behind_rc" -ne 0 ] || fail "a generation behind the cursor with no ingested twin was accepted"
+assert_grep 'does not continue the current cursor' "$TMP_ROOT/handle-behind.out" \
+  "a generation behind the cursor with no ingested twin was not refused"
+rm -f "$INBOX/$SID.91.result" "$INBOX/$SID.91.adapter"
+pass "an already-ingested twin generation is settled without ingest or re-arm"
+
 # The channel mirrors the remote mate's content-bearing status lines at most once
 # while omitting blank separators. A remote mate's own progress line and a NEWLY
 # raised needs-decision carry no corr= by charter contract, and a delta carrying

@@ -17,7 +17,9 @@
 # capture, publication, and one machine-wide source owner. Each captured delta is
 # terminal for that exact registration; `handle` validates and idempotently
 # ingests it, acknowledges the captured generation, then registers the next
-# cursor-anchored source. `relisten` tells that runner to poll again in the same
+# cursor-anchored source. A generation the cursor has already moved past is
+# acknowledged without re-arming when a byte-identical twin of it was already
+# ingested, and refused otherwise. `relisten` tells that runner to poll again in the same
 # process, still holding the claim, after an empty window and after that re-arm.
 # A window the remote job worker preempted is reported to the runner as an empty
 # window, so it relistens too (see JOB_PREEMPTED below).
@@ -222,6 +224,19 @@ ingest_receipt_matches() { # <id> <sequence> <result>
   [ "${#stored}" -eq 64 ] || die "remote reply ingestion receipt is malformed: $path"
   actual=$(sha256_file "$3") || die "cannot hash remote reply result"
   [ "$stored" = "$actual" ] || die "remote reply generation conflicts with its ingestion receipt"
+}
+
+# A source can capture one window twice, and once that twin is ingested the
+# cursor moves past the leftover, which then no longer continues it. Only a
+# byte-identical result already ingested under another generation proves the
+# leftover's bytes are ones the cursor has already applied, so only that settles
+# it; any other result behind the cursor still refuses.
+ingested_twin_exists() { # <id> <result>
+  local hash
+  hash=$(sha256_file "$2") || return 1
+  [ -d "$CURSOR_DIR" ] || return 1
+  [ -n "$(find "$CURSOR_DIR" -maxdepth 1 -type f -name "$1.*.ingested" \
+    -exec grep -lFx -- "result_sha256=$hash" {} + 2>/dev/null | head -1)" ]
 }
 
 write_ingest_receipt() { # <id> <sequence> <result>
@@ -615,6 +630,15 @@ cmd_ingest() {
   if [ "$CURSOR_OFFSET" -eq "$to" ] && [ "$CURSOR_HASH" = "$to_hash" ]; then
     cursor_already=1
   elif [ "$CURSOR_OFFSET" -ne "$from" ] || [ "$CURSOR_HASH" != "$from_hash" ]; then
+    if [ -n "$seq" ] && ingested_twin_exists "$id" "$result"; then
+      write_ingest_receipt "$id" "$seq" "$result" \
+        || { fm_lock_release "$lock"; die "cannot commit remote reply ingestion receipt"; }
+      fm_lock_release "$lock"
+      rm -rf -- "$tmp"
+      INGEST_TMP=''
+      printf 'ingested: %s appended=0 offset=%s\n' "$id" "$CURSOR_OFFSET"
+      return 0
+    fi
     die "result does not continue the current cursor for $id"
   fi
   if [ "$class" = continuity-broken ]; then
@@ -719,6 +743,14 @@ EOF
   printf 'ingested: %s appended=%s offset=%s\n' "$id" "$appended" "$to"
 }
 
+result_is_cursor_head() { # <id> <result>
+  local to to_hash
+  to=$(result_field "$2" to_offset) || return 0
+  to_hash=$(result_field "$2" to_prefix_sha256) || return 0
+  read_cursor "$1"
+  [ "$CURSOR_OFFSET" = "$to" ] && [ "$CURSOR_HASH" = "$(printf '%s' "$to_hash" | tr 'A-F' 'a-f')" ]
+}
+
 cmd_handle_locked() {
   local id=${1:-} seq=${2:-} result=${3:-} sid class rc=0 to
   validate_id "$id"
@@ -735,7 +767,11 @@ cmd_handle_locked() {
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
     return "$rc"
   fi
-  if [ "$class" = delta ]; then
+  # Re-arm only for the generation the cursor now stands at. A generation the
+  # cursor has already moved past is settled where it is: the registration armed
+  # for the later generation is current, and replacing it would supersede the
+  # runner polling it.
+  if [ "$class" = delta ] && result_is_cursor_head "$id" "$result"; then
     cmd_arm_locked "$id" || return 1
   fi
   "$SCRIPT_DIR/fm-procevent.sh" handled "$sid" "$seq" || return 1
