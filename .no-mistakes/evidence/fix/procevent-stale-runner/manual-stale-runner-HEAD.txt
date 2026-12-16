@@ -1,0 +1,21 @@
+$ fm-extension.mjs bind <pkg> --adapter file-signal
+bound
+$ fm-procevent.sh register-extension file-signal bridge-feed
+registered: bridge-feed (file-signal from org.firstmate.example.file-signal@1.0.0)
+owner-token: sha256:a40756dee89de062f638ead3c09c8d9d5c7c506416b0c3fe907ba68abab131a4
+$ fm-procevent.sh start bridge-feed &   # runner enters its poll
+runner record: 2274013
+polls live before kill: 2278259 
+$ kill -KILL -<runner pgid>   # runner dies mid-poll
+claim runner pid: 2274013
+runner record after death: bridge-feed.runner
+polls live after kill: 2278259 2278661 
+$ fm-procevent.sh start bridge-feed &   # restart
+restart: running (polling)
+restart output:
+polls live after restart: 2285207 2285492 
+$ echo done > signal file
+restart exited rc=0
+captured results:
+  home/state/procevent-inbox/bridge-feed.1.result
+  evidence: bridge build ok

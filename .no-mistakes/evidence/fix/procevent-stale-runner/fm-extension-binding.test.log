@@ -1,0 +1,47 @@
+ok - unknown extension conformance section selectors fail before setup
+ok - real deadline stalled
+/tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-procevent.sh: line 263: /tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-task-inbox-lib.sh: No such file or directory
+/tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-procevent.sh: line 265: /tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-backend.sh: No such file or directory
+ok - real deadline invoke
+not-autohandled: flow-source (left for the handler; still unacknowledged)
+not-autohandled: example-file (left for the handler; still unacknowledged)
+/tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-procevent.sh: line 263: /tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-task-inbox-lib.sh: No such file or directory
+/tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-procevent.sh: line 265: /tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-backend.sh: No such file or directory
+/tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-procevent.sh: line 263: /tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-task-inbox-lib.sh: No such file or directory
+/tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-procevent.sh: line 265: /tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-backend.sh: No such file or directory
+ok - real deadline suspended-stall
+ok - real deadline startup
+ok - real deadline handshake
+ok - real deadline launch
+ok - invoke, handshake, readiness and release survive suspension while awake stalls time out
+
+all extension-binding tests passed
+ok - one external adapter registers, invokes, captures unhandled evidence, classifies, and terminally retires end to end
+ok - the shipped file-signal package is a runnable end-to-end external adapter
+not-autohandled: remote-source (left for the handler; still unacknowledged)
+ok - the section coordinator propagates ordered failures and bounded cleanup
+/tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-procevent.sh: line 263: /tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-task-inbox-lib.sh: No such file or directory
+/tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-procevent.sh: line 265: /tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-backend.sh: No such file or directory
+ok - register-extension and reconcile of an unhandled extension result take their locks in one order
+
+all extension-binding tests passed
+/tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-procevent.sh: line 263: /tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-task-inbox-lib.sh: No such file or directory
+/tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-procevent.sh: line 265: /tmp/fm-extension-binding.2IESzl/remote-root/bin/fm-backend.sh: No such file or directory
+ok - serialized remote binding crosses fm-on through addressed-home capture and retirement
+
+all extension-binding tests passed
+not-autohandled: example-symlinked (left for the handler; still unacknowledged)
+ok - inner result.silent host crash releases the parent lifecycle lock before terminal retry
+ok - a home reached through a symlinked ancestor captures external evidence normally
+ok - local binding retirement requires its exact identity and disables invocation
+ok - handshake execution rejects and reaps foreground descendants
+
+all extension-binding tests passed
+ok - ownerless readiness recovers only dead exact-token groups and refuses unsafe or unproved ownership
+ok - reconcile durably announces cleanup uncertainty once and recovers both extension sources
+ok - attached start and live-owner recovery renew cleanup failure wakes with delivered failure headlines
+
+all extension-binding tests passed
+ok - independent extension conformance sections complete through isolated public homes
+
+all extension-binding tests passed
