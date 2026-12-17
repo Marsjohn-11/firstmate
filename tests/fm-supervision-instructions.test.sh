@@ -340,6 +340,56 @@ test_grok_is_background_notify() {
   pass "grok supervision is Claude-shaped background notify with passive Stop-hook backstop"
 }
 
+# A T3 Code-hosted Claude primary (T3CODE_THREAD_ID or T3CODE_CLAUDE_CLI in its
+# environment) arms its own Claude background task, because T3 Code kills a
+# Stop-hook arm between turns. Its block, ordinary-wake line, repair line, and
+# host protocol all name that background arm; no Stop-hook wording leaks in,
+# and a Claude session outside T3 Code keeps the Stop-hook protocol.
+test_claude_t3code_arms_a_background_task() {
+  local home config var out body
+  home="$TMP_ROOT/claude-t3code-home"
+  config="$TMP_ROOT/claude-t3code-config"
+  mkdir -p "$home/state" "$config"
+  for var in T3CODE_THREAD_ID T3CODE_CLAUDE_CLI; do
+    : > "$config/supervision-host-off"
+    out=$(export "$var=fixture-thread"; FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude)
+    assert_contains "$out" "Mode: Claude background-task supervision (T3 Code-hosted session)." "$var: the T3 Code protocol was not selected"
+    assert_not_contains "$out" "Mode: Claude Stop-hook-owned supervision." "$var: the Stop-hook protocol rendered under T3 Code"
+    assert_contains "$out" 'run_in_background: true' "$var: the T3 Code protocol must arm a Claude background task"
+    assert_contains "$out" 'exec bin/fm-watch-arm.sh`' "$var: without the host the background task must run the plain arm"
+    assert_contains "$out" '- Ordinary wake: re-arm exactly one bin/fm-watch-arm.sh Claude background task' "$var: the ordinary-wake line must re-arm the background task"
+    assert_not_contains "$out" "__FM_" "$var: a placeholder leaked into the rendered block"
+    out=$(export "$var=fixture-thread"; FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude --repair-line)
+    assert_contains "$out" 'bin/fm-watch-arm.sh as its own Claude background Bash task' "$var: the repair line must name the background arm"
+    rm -f "$config/supervision-host-off"
+    out=$(export "$var=fixture-thread"; FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude)
+    assert_contains "$out" 'exec bin/fm-supervision-host.sh park`' "$var: with the host the background task must run the host"
+    body=$(printf '%s\n' "$out" | sed -n '/^Supervision host: on for this home/,$p')
+    [ "$(printf '%s\n' "$body" | grep -c 'runs the supervision host')" -eq 1 ] \
+      || fail "$var: the host protocol must name exactly one arm owner: $body"
+    [ "$(printf '%s\n' "$body" | grep -c '^3\. ')" -eq 1 ] || fail "$var: the host protocol must say once how the park boundary arrives: $body"
+    assert_contains "$body" "background-task-completed notification" "$var: a handed-back wake must arrive as the background task's completion"
+    assert_contains "$body" "re-arm the same background host call" "$var: the park boundary must re-arm the background host"
+    assert_not_contains "$out" "Stop hook" "$var: Stop-hook wording leaked into the T3 Code block"
+    printf '%s\n' "$body" | grep -E '^\{[a-z,-]+\} ' >/dev/null && fail "$var: a harness tag leaked into the rendered protocol: $body"
+  done
+  # The mid-turn pull guard's model follows: a T3 Code-hosted Claude watcher is
+  # a live background process through the turn, like Grok's.
+  local fakebin model
+  fakebin=$(fm_fakebin "$TMP_ROOT/claude-t3code-bin")
+  ln -sf /bin/bash "$fakebin/claude"
+  # shellcheck disable=SC2016 # the quoted body expands inside the named shell
+  model=$(env -u FM_SUPERVISION_MODEL T3CODE_THREAD_ID=fixture-thread "$fakebin/claude" -c '. "$1"; fm_supervision_model' _ "$ROOT/bin/fm-wake-lib.sh")
+  assert_equals persistent "$model" "a T3 Code-hosted Claude primary must use the persistent supervision model"
+  # shellcheck disable=SC2016 # the quoted body expands inside the named shell
+  model=$(env -u FM_SUPERVISION_MODEL "$fakebin/claude" -c '. "$1"; fm_supervision_model' _ "$ROOT/bin/fm-wake-lib.sh")
+  assert_equals autoarm "$model" "a Claude primary outside T3 Code must keep the autoarm supervision model"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$config" "$RENDER" --harness claude)
+  assert_contains "$out" "Mode: Claude Stop-hook-owned supervision." "a Claude session outside T3 Code lost the Stop-hook protocol"
+  assert_contains "$out" "The Stop hook runs the supervision host" "a Claude session outside T3 Code lost the Stop-hook host line"
+  pass "renderer gives a T3 Code-hosted Claude primary the background-task arm, and leaves other Claude sessions on the Stop hook"
+}
+
 test_grok_command_sources_effective_config() {
   local home config out
   home="$TMP_ROOT/grok-home"
@@ -409,5 +459,6 @@ test_cross_harness_ordinary_continuation_and_repair_matrix
 test_codex_park_ordinary_wake_line_leaves_continuity_to_the_stop_hook
 test_pi_signed_preserves_identity_with_pi_supervision_protocol
 test_grok_is_background_notify
+test_claude_t3code_arms_a_background_task
 test_grok_command_sources_effective_config
 test_pi_snippet_uses_effective_extension_path

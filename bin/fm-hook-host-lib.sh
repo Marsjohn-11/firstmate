@@ -34,3 +34,20 @@ fm_hook_payload_is_foreign_host() {  # <payload>
     type == "object" and has("cursor_version") and (.cursor_version | type) == "string"
   ' >/dev/null 2>&1
 }
+
+# Return 0 when this Claude session runs as a T3 Code-hosted agent. T3 Code
+# exports T3CODE_THREAD_ID (and T3CODE_CLAUDE_CLI, its process marker) into the
+# Claude process it launches, and strips T3CODE_THREAD_ID from the terminals it
+# opens, so a shell in a T3 terminal does not match. T3 Code idle-releases such a
+# session about 120 s after a turn ends unless Claude has pending background
+# work, and the release SIGKILLs every process descended from or marked by that
+# Claude process - including anything a Stop hook started. A Claude primary
+# hosted this way therefore keeps supervision as a model-owned Claude background
+# task (docs/supervision-protocols/claude-t3code.md) instead of the Stop-hook
+# auto-arm. This is an environment signal, unlike the payload predicate above,
+# so a process started from such a session inherits it; the background-task
+# protocol it selects works in any Claude session, so a false match costs one
+# model turn per wake rather than supervision.
+fm_claude_t3code_hosted() {
+  [ -n "${T3CODE_THREAD_ID:-}" ] || [ -n "${T3CODE_CLAUDE_CLI:-}" ]
+}

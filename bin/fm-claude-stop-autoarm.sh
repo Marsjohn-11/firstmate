@@ -7,6 +7,9 @@
 # deduplication across firings. It owns routine tokenless watcher continuity
 # for Claude primaries (main home and marked secondmate homes):
 #
+#   - T3 Code: a Claude session hosted by T3 Code (fm_claude_t3code_hosted,
+#     bin/fm-hook-host-lib.sh) stays inert; its model owns the arm as a Claude
+#     background task (docs/supervision-protocols/claude-t3code.md).
 #   - Scope: only a genuine primary checkout (plain checkout or validly marked
 #     secondmate home) with AGENTS.md, bin/, and the effective state dir - the
 #     exact fm-turnend-guard.sh scope. Child crew/scout worktrees stay inert.
@@ -198,6 +201,13 @@ PAYLOAD=$(cat 2>/dev/null || true)
 # (docs/turnend-guard.md "Harness integrations"). Cursor's own park adapter owns
 # its turn boundary, so stand down on a Cursor-delivered payload.
 fm_hook_payload_is_foreign_host "$PAYLOAD" && exit 0
+
+# T3 Code idle-releases a hosted Claude session about 120 s after its turn ends
+# and SIGKILLs everything this hook would start, so an arm here dies between
+# turns with no wake. Under T3 the model owns the arm as a Claude background
+# task instead (fm_claude_t3code_hosted, bin/fm-hook-host-lib.sh), which also
+# keeps T3 from releasing the session; this hook stays inert.
+fm_claude_t3code_hosted && exit 0
 
 # pi-code (Pi's Claude-hook compatibility extension) also loads the tracked
 # Claude settings and has no asyncRewake, so it awaits every Stop hook and this

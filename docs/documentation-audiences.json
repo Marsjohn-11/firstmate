@@ -494,6 +494,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": "docs/supervision-protocols/claude-t3code.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": "docs/supervision-protocols/codex.md",
       "audience": "agent-runtime"
     },

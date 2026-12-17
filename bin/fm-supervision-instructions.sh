@@ -9,7 +9,11 @@
 # (docs/supervision-protocols/supervision-host.md, whose lines tagged
 # "{<harness>,...} " render only for the listed harnesses), and Grok's arm
 # command becomes the host; on a home that does not run it the output is
-# unchanged.
+# unchanged. A T3 Code-hosted Claude primary (fm_claude_t3code_hosted,
+# bin/fm-hook-host-lib.sh) renders docs/supervision-protocols/claude-t3code.md,
+# whose model-owned background arm takes the same host substitution as Grok's.
+# A "{<harness>-<variant>}" tag renders only for that harness's active variant:
+# codex-park or codex-checkpoint, and claude-stop or claude-t3code.
 set -eu
 
 # Template replacements must stay literal on Bash 5.2+ and stock macOS Bash.
@@ -109,6 +113,18 @@ case "$HARNESS" in
   *) HARNESS=unknown; SNIPPET="$DOC_DIR/unknown.md" ;;
 esac
 [ -f "$SNIPPET" ] || SNIPPET="$DOC_DIR/unknown.md"
+# A T3 Code-hosted Claude primary keeps supervision as a model-owned Claude
+# background task, because T3 kills a Stop-hook arm between turns
+# (fm_claude_t3code_hosted, bin/fm-hook-host-lib.sh).
+CLAUDE_T3CODE=0
+if [ "$HARNESS" = claude ]; then
+  # shellcheck source=bin/fm-hook-host-lib.sh
+  . "$SCRIPT_DIR/fm-hook-host-lib.sh"
+  if fm_claude_t3code_hosted; then
+    CLAUDE_T3CODE=1
+    SNIPPET="$DOC_DIR/claude-t3code.md"
+  fi
+fi
 CODEX_PARK=0
 if [ "$HARNESS" = codex ]; then
   if [ -x "$SCRIPT_DIR/fm-codex-stop-park.sh" ] && "$SCRIPT_DIR/fm-codex-stop-park.sh" --capable; then
@@ -129,6 +145,9 @@ case "$HARNESS" in
     fi
     ;;
 esac
+# The model-owned background arm command, shared by Grok and a T3 Code-hosted
+# Claude primary.
+background_arm=$grok_arm
 
 checkpoint_seconds=${FM_CODEX_WATCH_CHECKPOINT:-180}
 pi_ext="$FM_ROOT/.pi/extensions/fm-primary-pi-watch.ts"
@@ -165,8 +184,18 @@ if [ "$X_MODE" -eq 0 ] && [ -f "$x_mode_env" ]; then
 fi
 
 render_snippet() {  # [snippet]
-  local line tags snippet=${1:-$SNIPPET} codex_tag=codex-checkpoint
-  [ "$CODEX_PARK" -eq 0 ] || codex_tag=codex-park
+  # A "<harness>-<variant>" tag renders only for that harness's active variant.
+  local line tags snippet=${1:-$SNIPPET} variant_tag=
+  case "$HARNESS" in
+    codex)
+      variant_tag=codex-checkpoint
+      [ "$CODEX_PARK" -eq 0 ] || variant_tag=codex-park
+      ;;
+    claude)
+      variant_tag=claude-stop
+      [ "$CLAUDE_T3CODE" -eq 0 ] || variant_tag=claude-t3code
+      ;;
+  esac
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       '{'*'} '*)
@@ -174,7 +203,7 @@ render_snippet() {  # [snippet]
         tags=${tags#\{}
         case ",$tags," in
           *",$HARNESS,"*) ;;
-          *",$codex_tag,"*) [ "$HARNESS" = codex ] || continue ;;
+          *",$variant_tag,"*) [ -n "$variant_tag" ] || continue ;;
           *) continue ;;
         esac
         line=${line#*\} }
@@ -189,6 +218,7 @@ render_snippet() {  # [snippet]
     line=${line//__FM_X_MODE_ENV_SH__/$x_mode_env_sh}
     line=${line//__FM_X_MODE_ENV__/$x_mode_env}
     line=${line//__FM_GROK_ARM__/$grok_arm}
+    line=${line//__FM_BACKGROUND_ARM__/$background_arm}
     printf '%s\n' "$line"
   done < "$snippet"
 }
@@ -217,7 +247,11 @@ repair_line() {
 
   case "$HARNESS" in
     claude)
-      printf '%s%s\n' "$prefix" 'watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.'
+      if [ "$CLAUDE_T3CODE" -eq 1 ]; then
+        printf '%s%s%s%s\n' "$prefix" 'repair missing watcher supervision with ' "$background_arm" ' as its own Claude background Bash task (run_in_background), never shell &.'
+      else
+        printf '%s%s\n' "$prefix" 'watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.'
+      fi
       ;;
     codex)
       if [ "$CODEX_PARK" -eq 1 ]; then
@@ -262,7 +296,11 @@ repair_line() {
 ordinary_wake_line() {
   case "$HARNESS" in
     claude)
-      printf '%s\n' '- Ordinary wake: the Stop-owned auto-arm (bin/fm-claude-stop-autoarm.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.'
+      if [ "$CLAUDE_T3CODE" -eq 1 ]; then
+        printf '%s%s%s\n' '- Ordinary wake: re-arm exactly one ' "$background_arm" ' Claude background task as directed below.'
+      else
+        printf '%s\n' '- Ordinary wake: the Stop-owned auto-arm (bin/fm-claude-stop-autoarm.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.'
+      fi
       ;;
     codex)
       if [ "$CODEX_PARK" -eq 1 ]; then

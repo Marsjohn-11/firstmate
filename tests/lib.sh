@@ -98,6 +98,13 @@ unset TASKS_AXI_FILE TASKS_AXI_BACKEND
 # can find the CLI; a case that verifies detection sets these itself.
 unset REX_SESSION REX_BLOCK
 
+# Clear the T3 Code agent identity a suite inherits when it runs under a Claude
+# or other agent session T3 Code launched. fm_claude_t3code_hosted
+# (bin/fm-hook-host-lib.sh) reads it to switch a Claude primary to the
+# background-task protocol, which would change every Claude supervision case; a
+# case that verifies the T3 Code path sets it itself.
+unset T3CODE_THREAD_ID T3CODE_CLAUDE_CLI
+
 # Write the tracked default backlog configuration into a fixture home. Never copy
 # "$ROOT/.tasks.toml": an operator's primary checkout keeps a gitignored override
 # there (for example a beads backend at its live backlog), so a copy points the

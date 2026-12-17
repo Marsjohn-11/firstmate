@@ -30,6 +30,8 @@ Codex and Grok keep their own protocols; see [Manual recovery and other harnesse
 | Cursor | `.cursor/hooks.json` `stop` hook (`bin/fm-turnend-guard-cursor.sh`) |
 | Claude | `.claude/settings.json` Stop `asyncRewake` hook (`bin/fm-claude-stop-autoarm.sh`) |
 
+A Claude primary hosted by T3 Code is the exception: T3 Code kills a Stop-hook arm between turns, so the model owns its arm as a Claude background task ([`claude-t3code.md`](supervision-protocols/claude-t3code.md)) and the hook stays inert.
+
 On a non-Pi primary, a home that runs the supervision host also changes what the owner runs; see [Supervision host](#supervision-host).
 
 ### Pi, omp, and OpenCode adapters

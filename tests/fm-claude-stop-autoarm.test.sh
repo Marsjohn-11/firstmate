@@ -430,6 +430,27 @@ test_inert_when_fleet_idle() {
   pass "auto-arm: inert with nothing in flight and no X-mode need"
 }
 
+# T3 Code idle-releases a hosted Claude session about 120 s after a turn and
+# SIGKILLs everything the hook would start, so under T3 the model owns the arm
+# as a Claude background task and the hook must stay inert on both the plain
+# arm and the supervision host, writing no claim.
+test_inert_when_t3code_hosted() {
+  local dir var status
+  for var in T3CODE_THREAD_ID T3CODE_CLAUDE_CLI; do
+    dir=$(make_primary_dir "$TMP_ROOT/t3code-$var")
+    rm -f "$dir/config/supervision-host-off"
+    : > "$dir/state/task.meta"
+    write_arm_fixture "$dir" actionable
+    write_host_fixture "$dir" boundary
+    ( export "$var=fixture-thread"; run_autoarm "$dir" >/dev/null 2>&1 ); status=$?
+    expect_code 0 "$status" "$var: hook must exit 0 in a T3 Code-hosted session"
+    [ ! -e "$dir/state/arm-ran" ] || fail "$var: hook armed a T3 Code-hosted session"
+    [ ! -e "$dir/state/host-ran" ] || fail "$var: hook ran the supervision host in a T3 Code-hosted session"
+    assert_absent "$dir/state/.claude-autoarm-epoch" "$var: hook took an auto-arm claim in a T3 Code-hosted session"
+  done
+  pass "auto-arm: inert in a T3 Code-hosted session, leaving the arm to the model's background task"
+}
+
 # --- the armed cycle ----------------------------------------------------------
 
 test_actionable_close_rewakes_with_reason() {
@@ -2007,6 +2028,7 @@ test_inert_when_afk
 test_stale_lock_recovery_preserves_afk_and_need_gates
 test_resolves_outermost_claude_pid_in_nested_bgspare_chain
 test_inert_when_fleet_idle
+test_inert_when_t3code_hosted
 test_actionable_close_rewakes_with_reason
 test_actionable_close_with_live_successor_rewakes_once
 test_attached_cycle_end_starts_handling_successor
