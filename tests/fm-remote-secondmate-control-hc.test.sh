@@ -23,6 +23,8 @@ cat >> "$FB/hc" <<'SH'
 last=; for a in "$@"; do last=$a; done
 case "${1:-}" in
   get) [ -f "$D/$last.json" ] || exit 3; cat "$D/$last.json" ;;
+  send) printf '%s\n' "$*" >> "$D/send.log"; printf '{"started":true}\n' ;;
+  read) printf '\n' ;;
   server) printf '{"core":{"id":"c0ffee"}}\n' ;;
   *) printf '{}\n' ;;
 esac
@@ -66,6 +68,24 @@ test_hc_route_outside_the_default_session_is_refused() {
   pass "remote control: an hc endpoint elsewhere, or an unsupported backend, is refused"
 }
 
+# The terminal carries the labels the host-local spawn gave it: its home tag is
+# derived from the code root (FM_HOME=FM_ROOT at launch), not from the mate's
+# own home that this control runs under, so the doorbell must ring under it.
+test_hc_send_rings_the_doorbell_through_hc_send() {
+  local tag out
+  tag=$(FM_ROOT="$ROOT" FM_HOME="$ROOT" bash -c '. "$FM_ROOT/bin/fm-backend-hometag-lib.sh"; fm_backend_hometag')
+  printf '{"address":"t1","state":"live","labels":{"firstmate.task":"fm-ios","firstmate.home":"%s"},"foreground":{"name":"codex","argv":["codex"],"cwd":"/x","pid":1}}\n' \
+    "$tag" > "$TMP/hc/t1.json"
+  rm -f "$TMP/hc/send.log"
+  write_route default
+  out=$(control send ios "hello mate") || fail "a remote hc send should succeed: $out"
+  assert_not_contains "$out" "doorbell did not reach" "the hc doorbell is not reported as unreached"
+  [ -s "$TMP/hc/send.log" ] || fail "the doorbell must be typed with hc send"
+  assert_contains "$(cat "$TMP/hc/send.log")" "t1" "hc send names the mate's terminal"
+  pass "remote control: a steer to an hc-backed mate rings its terminal with hc send"
+}
+
 fm_test_run \
   test_hc_route_and_state_read_the_default_session \
-  test_hc_route_outside_the_default_session_is_refused
+  test_hc_route_outside_the_default_session_is_refused \
+  test_hc_send_rings_the_doorbell_through_hc_send

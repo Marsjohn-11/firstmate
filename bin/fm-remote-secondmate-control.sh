@@ -423,7 +423,15 @@ cmd_send_body() {
       return 0
       ;;
   esac
-  fm_task_inbox_ring "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" || ring_rc=$?
+  # An hc terminal is labelled with the home tag its host-local spawn derived
+  # from the code root (FM_HOME=FM_ROOT, as cmd_launch runs it), and the hc
+  # adapter treats a terminal whose home tag differs as foreign. Ring under that
+  # same home, not this mate's own, or every hc doorbell is silently refused.
+  if [ "$REMOTE_ENDPOINT_BACKEND" = hc ]; then
+    FM_HOME="$FM_ROOT" fm_task_inbox_ring "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" || ring_rc=$?
+  else
+    fm_task_inbox_ring "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" || ring_rc=$?
+  fi
   case "$ring_rc" in
     1) printf 'notice: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at %s\n' "$rec" >&2 ;;
     2) printf 'notice: doorbell did not reach %s; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
