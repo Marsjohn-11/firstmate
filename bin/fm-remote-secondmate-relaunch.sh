@@ -2,7 +2,11 @@
 # Relaunch a REMOTE secondmate onto a new harness, model, or effort, then
 # republish this parent's own route record to match what the host confirmed.
 #
-# Usage: fm-remote-secondmate-relaunch.sh <id> <harness> <model|default|-> <effort|default|->
+# Usage: fm-remote-secondmate-relaunch.sh <id> <harness> <model|default|-> <effort|default|-> [<herdr|hc>]
+#
+# A backend different from the route's recorded one MOVES the mate on its host
+# (the host's relaunch runs bin/fm-control.sh relaunch --backend), and this
+# record then also takes the confirmed backend, target, and session.
 #
 # bin/fm-remote-secondmate-control.sh's relaunch verb runs entirely on the
 # secondmate's own host and can only rewrite that host's own endpoint record;
@@ -31,13 +35,15 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
-usage() { sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
-[ "$#" -eq 4 ] || usage
+[ "$#" -ge 4 ] && [ "$#" -le 5 ] || usage
 ID=$1
 HARNESS=$2
 MODEL=$3
 EFFORT=$4
+TO_BACKEND=${5:-}
+case "$TO_BACKEND" in ''|herdr|hc) ;; *) die "a remote secondmate runs only on the herdr or hc backend, not '$TO_BACKEND'" ;; esac
 case "$ID" in ''|*[!A-Za-z0-9._-]*) die "invalid secondmate id: $ID" ;; esac
 
 META="$STATE/$ID.meta"
@@ -46,8 +52,10 @@ REMOTE_HOST=$(fm_meta_get "$META" remote_host)
 [ -n "$REMOTE_HOST" ] \
   || die "task $ID is not a remotely placed secondmate; use bin/fm-control.sh $ID relaunch instead"
 
+RELAUNCH_ARGS=(relaunch "$ID" "$HARNESS" "$MODEL" "$EFFORT")
+[ -z "$TO_BACKEND" ] || RELAUNCH_ARGS+=("$TO_BACKEND")
 RELAUNCH_OUT=$("$SCRIPT_DIR/fm-on.sh" "$ID" fm-remote-secondmate-control.sh \
-  relaunch "$ID" "$HARNESS" "$MODEL" "$EFFORT" </dev/null 2>&1) || {
+  "${RELAUNCH_ARGS[@]}" </dev/null 2>&1) || {
   rc=$?
   printf '%s\n' "$RELAUNCH_OUT" >&2
   exit "$rc"
@@ -65,7 +73,15 @@ printf '%s\n' "$RELAUNCH_OUT"
 NEW_HARNESS=$(printf '%s\n' "$RELAUNCH_OUT" | sed -n 's/^harness=//p' | tail -1)
 NEW_MODEL=$(printf '%s\n' "$RELAUNCH_OUT" | sed -n 's/^model=//p' | tail -1)
 NEW_EFFORT=$(printf '%s\n' "$RELAUNCH_OUT" | sed -n 's/^effort=//p' | tail -1)
+NEW_BACKEND=$(printf '%s\n' "$RELAUNCH_OUT" | sed -n 's/^backend=//p' | tail -1)
+NEW_TARGET=$(printf '%s\n' "$RELAUNCH_OUT" | sed -n 's/^target=//p' | tail -1)
+NEW_HERDR_SESSION=$(printf '%s\n' "$RELAUNCH_OUT" | sed -n 's/^herdr_session=//p' | tail -1)
+NEW_HC_SESSION=$(printf '%s\n' "$RELAUNCH_OUT" | sed -n 's/^hc_session=//p' | tail -1)
 [ -n "$NEW_HARNESS" ] || die "the host's route confirmation carried no harness to record"
+if [ -n "$TO_BACKEND" ]; then
+  [ "$NEW_BACKEND" = "$TO_BACKEND" ] && [ -n "$NEW_TARGET" ] \
+    || die "the host relaunched $ID but confirmed backend '${NEW_BACKEND:-missing}', not '$TO_BACKEND'; reconcile this route before acting on it"
+fi
 
 META_LOCK=$(fm_meta_lock_path "$META") || die "metadata lock path is invalid for $ID"
 fm_lock_acquire_wait "$META_LOCK"
@@ -77,6 +93,12 @@ META_TMP=$(mktemp "$STATE/.fm-remote-relaunch-meta.XXXXXX") || {
   printf 'harness=%s\n' "$NEW_HARNESS"
   printf 'model=%s\n' "$NEW_MODEL"
   printf 'effort=%s\n' "$NEW_EFFORT"
+  if [ -n "$TO_BACKEND" ]; then
+    printf 'remote_backend=%s\n' "$NEW_BACKEND"
+    printf 'remote_target=%s\n' "$NEW_TARGET"
+    [ -z "$NEW_HERDR_SESSION" ] || printf 'remote_herdr_session=%s\n' "$NEW_HERDR_SESSION"
+    [ -z "$NEW_HC_SESSION" ] || printf 'remote_hc_session=%s\n' "$NEW_HC_SESSION"
+  fi
 } >> "$META_TMP"
 # Every other line is preserved in its original relative order after the
 # refreshed harness/model/effort. A pr= line's own identity region (pr_head=
@@ -88,6 +110,9 @@ META_TMP=$(mktemp "$STATE/.fm-remote-relaunch-meta.XXXXXX") || {
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
     harness=*|model=*|effort=*) ;;
+    remote_backend=*|remote_target=*|remote_herdr_session=*|remote_hc_session=*|remote_rex_session_id=*|remote_rex_server=*)
+      [ -n "$TO_BACKEND" ] || printf '%s\n' "$line" >> "$META_TMP"
+      ;;
     *) printf '%s\n' "$line" >> "$META_TMP" ;;
   esac
 done < "$META"

@@ -1310,7 +1310,7 @@ fi
 
 spawn_remote_secondmate() {
   local id=$1 remote host root home harness positional model effort backend out rc meta tmp
-  local remote_backend remote_target remote_harness remote_herdr_session registry_lock remote_lock remote_generation
+  local remote_backend remote_target remote_harness remote_herdr_session remote_hc_session registry_lock remote_lock remote_generation
   local remote_rex_session_id remote_rex_server remote_rex_ok
   local remote_traceparent remote_recorded_traceparent sm_primary_head sync_out sync_rc account_config
   local -a launch_args
@@ -1421,20 +1421,22 @@ spawn_remote_secondmate() {
   # to the host's GUI login session) is the default; rex runs on the host's
   # persistent personal rex server. Without an explicit selection a relaunch
   # keeps the backend its record names, and a record written before rex
-  # existed names none, so it is herdr. bin/fm-remote-doctor.sh gates that host
-  # on the selected backend, and the remote home's config/backend never
-  # overrides the selection.
+  # existed names none, so it is herdr. hc runs in the host's `default` session,
+  # the one Herdr.app shows, and outlives SSH only as a lingering user service
+  # on that host (bin/fm-remote-secondmate-control.sh). bin/fm-remote-doctor.sh
+  # gates that host on the selected backend, and the remote home's
+  # config/backend never overrides the selection.
   backend=${BACKEND_ARG:-}
   if [ -z "$backend" ] && [ -f "$meta" ]; then
     backend=$(fm_meta_get "$meta" remote_backend)
   fi
   case "${backend:--}" in
   -) backend=herdr ;;
-  herdr | rex) ;;
+  herdr | rex | hc) ;;
   *)
     fm_lock_release "$registry_lock" || true
     fm_lock_release "$SPAWN_TASK_LOCK" || true
-    echo "error: a remote secondmate runs only on the herdr or rex backend, not '$backend'" >&2
+    echo "error: a remote secondmate runs only on the herdr, rex, or hc backend, not '$backend'" >&2
     return 1
     ;;
   esac
@@ -1550,6 +1552,7 @@ spawn_remote_secondmate() {
     return 1
   }
   remote_herdr_session=
+  remote_hc_session=
   remote_rex_session_id=
   remote_rex_server=
   case "$remote_backend" in
@@ -1580,6 +1583,16 @@ spawn_remote_secondmate() {
         fm_lock_release "$registry_lock" || true
         fm_lock_release "$SPAWN_TASK_LOCK" || true
         echo "error: remote launch returned malformed Rex route metadata (session '${remote_rex_session_id:-missing}', server '${remote_rex_server:-missing}', target '${remote_target:-missing}'); preserving the remote route for reconciliation" >&2
+        return 1
+      fi
+      ;;
+    hc)
+      remote_hc_session=$(printf '%s\n' "$out" | sed -n 's/^hc_session=//p' | tail -1)
+      if [ "$remote_hc_session" != default ] || [ "${remote_target%%:*}" != default ]; then
+        fm_lock_release "$remote_lock" || true
+        fm_lock_release "$registry_lock" || true
+        fm_lock_release "$SPAWN_TASK_LOCK" || true
+        echo "error: remote launch returned hc session '${remote_hc_session:-missing}', expected 'default'; preserving the remote route for reconciliation" >&2
         return 1
       fi
       ;;
@@ -1616,6 +1629,7 @@ spawn_remote_secondmate() {
         echo "remote_rex_session_id=$remote_rex_session_id"
         echo "remote_rex_server=$remote_rex_server"
         ;;
+      hc) echo "remote_hc_session=$remote_hc_session" ;;
     esac
     echo "remote_target=$remote_target"
     [ -z "$remote_recorded_traceparent" ] || echo "traceparent=$remote_recorded_traceparent"

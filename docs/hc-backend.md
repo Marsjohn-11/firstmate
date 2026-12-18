@@ -130,7 +130,7 @@ A local secondmate whose terminal dies is respawned on hc by the liveness sweep,
 - hc reports one foreground process per terminal.
   When that process is a launcher, the adapter also reads the rest of its process group from `ps`, which works only for terminals on the local machine.
 - Right after a terminal starts, `hc get` can report no foreground process yet, and agent state reads `unreadable` until the shell is up.
-- A remote secondmate still runs only on Herdr.
+- A remote secondmate on hc runs on its host's `default` session and depends on that host's hc core outliving SSH disconnections ([`remote-secondmates.md`](remote-secondmates.md#where-the-remote-agent-runs)).
 - A worker inherits `HC_SESSION`, `HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`, and `HC_SCOPE` from its terminal, and the `config/launch-env-allowlist` floor keeps them; whether a real harness then reports native status under Firstmate's launch is not verified.
 - Busy state and Herdr.app's agent list come from the program status a harness reports (OSC 7501); a harness that reports none reads `unknown`.
   Claude reports it only when `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` is unset or false, so every hc Claude launch sets it to `0` in its own `--settings` env, which also turns Claude's terminal titles back on there.

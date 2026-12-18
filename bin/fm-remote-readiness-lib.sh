@@ -11,12 +11,14 @@
 # owner of every check, every repair, and every message; nothing here restates
 # them.
 #
-# <backend> is herdr, rex, or any (the default). A concrete backend is passed
+# <backend> is herdr, rex, hc, or any (the default). A concrete backend is passed
 # to the doctor's --backend flag; `any` invokes it bare, which resolves
 # whichever supported backend that host provides. A remote still on the
 # herdr-only doctor exits 2 on the unknown flag; an explicit herdr request then
 # retries bare, whose only selectable backend there is herdr. rex has no such
-# fallback: a remote that old cannot run it.
+# fallback: a remote that old cannot run it. The doctor has no hc check, so an
+# hc request gates the host on herdr; the hc core's own survival across logouts
+# is the operator's (docs/remote-secondmates.md#where-the-remote-agent-runs).
 #
 # Returns 0 when the host is ready, 1 when a gap remains, and 255 when SSH could
 # not complete. 255 means unknown remote completion, so a caller preserves its
@@ -40,6 +42,7 @@ fm_remote_readiness_probe() { # <bin-dir> <secondmate-id> [doctor-args...]
 fm_remote_readiness_ensure() { # <bin-dir> <secondmate-id> [backend]
   local bin_dir=$1 id=$2 backend=${3:-any} rc
   local -a doctor_args=()
+  [ "$backend" != hc ] || backend=herdr
   [ "$backend" = any ] || doctor_args=(--backend "$backend")
 
   fm_remote_readiness_probe "$bin_dir" "$id" ${doctor_args[@]+"${doctor_args[@]}"}

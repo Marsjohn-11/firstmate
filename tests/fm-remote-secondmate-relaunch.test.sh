@@ -66,9 +66,9 @@ argv_b64=$4
 command_fields=$(perl -MMIME::Base64=decode_base64 -e '
   my $data=decode_base64($ARGV[0]);
   my @args=split(/\0/, $data);
-  print join("\t", map { defined $_ ? $_ : "" } @args[0..5]);
+  print join("\t", map { defined $_ ? $_ : "-" } @args[0..6]);
 ' "$argv_b64")
-IFS=$'\t' read -r cmd action id harness model effort <<EOF
+IFS=$'\t' read -r cmd action id harness model effort to_backend <<EOF
 $command_fields
 EOF
 [ "$cmd" = fm-remote-secondmate-control.sh ] || exit 93
@@ -84,6 +84,17 @@ case "$FM_FAKE_RELAUNCH_MODE" in
     effort=medium
     ;;
 esac
+[ "$to_backend" = - ] || printf '%s\n' "$to_backend" > "${FM_FAKE_TO_BACKEND_LOG:-/dev/null}"
+if [ "$to_backend" = hc ]; then
+  printf 'relaunched %s harness=%s from=pi model=%s effort=%s backend=hc endpoint=default:t3 worktree=/srv/fm-home\n' \
+    "$id" "$harness" "$model" "$effort"
+  printf 'schema=fm-remote-secondmate-control.v1\n'
+  printf 'backend=hc\n'
+  printf 'target=default:t3\n'
+  printf 'hc_session=default\n'
+  printf 'harness=%s\nmodel=%s\neffort=%s\n' "$harness" "$model" "$effort"
+  exit 0
+fi
 printf 'relaunched %s harness=%s from=pi model=%s effort=%s backend=herdr endpoint=fm-remote:w1:p1 worktree=/srv/fm-home\n' \
   "$id" "$harness" "$model" "$effort"
 printf 'schema=fm-remote-secondmate-control.v1\n'
@@ -98,6 +109,7 @@ chmod +x "$FAKEBIN/fake-ssh"
 
 run_relaunch() {  # <args...>
   env FM_HOME="$HOME_DIR" FM_SSH_BIN="$FAKEBIN/fake-ssh" \
+    FM_FAKE_TO_BACKEND_LOG="$TMP/to-backend" \
     FM_FAKE_RELAUNCH_MODE="${FM_FAKE_RELAUNCH_MODE:-}" \
     "$ROOT/bin/fm-remote-secondmate-relaunch.sh" "$@" 2>&1
 }
@@ -189,5 +201,21 @@ expect_code 0 "$RC" "a confirmed remote relaunch should succeed with an armed PR
 fm_pr_poll_artifacts_valid "$HOME_DIR/state" ios "$ROOT/bin/fm-pr-poll.sh" \
   || fail "a remote relaunch broke PR poll authentication by writing harness/model/effort after pr="
 pass "a remote relaunch keeps an already-armed PR poll authenticating"
+
+# --- a move to hc republishes the route's backend, target, and session ------
+reset_meta
+OUT=$(run_relaunch ios pi openai-codex/gpt-5.6-sol medium hc); RC=$?
+expect_code 0 "$RC" "a confirmed remote move to hc should succeed"$'\n'"$OUT"
+[ "$(cat "$TMP/to-backend")" = hc ] || fail "the host was not asked to move the mate to hc"
+assert_grep 'remote_backend=hc' "$HOME_DIR/state/ios.meta" "the parent record did not take the confirmed backend"
+assert_grep 'remote_target=default:t3' "$HOME_DIR/state/ios.meta" "the parent record did not take the confirmed target"
+assert_grep 'remote_hc_session=default' "$HOME_DIR/state/ios.meta" "the parent record did not take the hc session"
+assert_no_grep 'remote_herdr_session=' "$HOME_DIR/state/ios.meta" "the parent record kept the Herdr session"
+assert_no_grep 'remote_target=fm-remote:w1:p1' "$HOME_DIR/state/ios.meta" "the parent record kept the old target"
+assert_grep 'remote_host=remote-mac' "$HOME_DIR/state/ios.meta" "the move must keep the host route"
+OUT=$(run_relaunch ios pi - - tmux); RC=$?
+[ "$RC" -ne 0 ] || fail "a remote move to an unsupported backend must refuse"
+assert_contains "$OUT" "runs only on the herdr or hc backend" "the refusal should name the supported backends"
+pass "a remote move to hc republishes the parent's backend, target, and session"
 
 echo "ALL TESTS PASSED"
